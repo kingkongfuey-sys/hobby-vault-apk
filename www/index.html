@@ -5375,18 +5375,59 @@ const AB='hv-autobackup',AB_KEEP=3;
 const abClean=p=>{p=String(p||'').replace(/\\/g,'/').split('/').map(x=>x.trim()).filter(Boolean);return(!p.length||p.some(x=>x==='.'||x==='..'||/[:*?"<>|]/.test(x)))?null:p.join('/')};
 /* a path under Documents uses Capacitor's DOCUMENTS directory (as before); any other path is taken from the root of shared storage */
 const abTarget=p=>{const c=abClean(p);if(!c)return null;const m=c.match(/^documents\/(.+)$/i);return m?{dir:'DOCUMENTS',sub:m[1],path:c}:{dir:'EXTERNAL_STORAGE',sub:c,path:c}};
-const abGet=()=>{const s={on:false,days:7,last:0,tried:0,path:'Documents/HobbyVault',drive:false};try{Object.assign(s,JSON.parse(localStorage.getItem(AB)||'{}'))}catch(e){}return s};
+const abGet=()=>{const s={on:false,days:7,last:0,tried:0,path:'Documents/HobbyVault',drive:false,client:'',email:'',folder:'',folderName:''};try{Object.assign(s,JSON.parse(localStorage.getItem(AB)||'{}'))}catch(e){}return s};
 const abSet=o=>{try{localStorage.setItem(AB,JSON.stringify({...abGet(),...o}))}catch(e){}};
 let abBusy=false;
-/* Google Drive copy: hands the finished backup to Android's share sheet, where the user picks Drive and a folder */
+/* Google Drive: native Google sign-in (@capgo/capacitor-social-login) + Drive API. drive.file = only files and folders this app made */
+let gdTok='',gdUntil=0;
+async function gdLogin(){
+ const G=plug('SocialLogin'),id=abGet().client;
+ if(!G)throw new Error('Add the @capgo/capacitor-social-login plugin and rebuild the app');
+ if(!id)throw new Error('Paste your Web client ID first');
+ await G.initialize({google:{webClientId:id}});
+ const r=(await G.login({provider:'google',options:{scopes:['https://www.googleapis.com/auth/drive.file']}})).result||{};
+ const t=r.accessToken&&r.accessToken.token;if(!t)throw new Error('Google did not grant Drive access');
+ gdTok=t;gdUntil=Date.now()+50*6e4;abSet({email:(r.profile&&r.profile.email)||'Google account'})}
+async function gdApi(url,o={}){
+ if(!gdTok||Date.now()>gdUntil)await gdLogin();
+ const r=await fetch(url.startsWith('http')?url:'https://www.googleapis.com/drive/v3/'+url,{...o,headers:{Authorization:'Bearer '+gdTok,...o.headers}});
+ if(!r.ok){if(r.status===401)gdTok='';throw new Error('Google Drive error '+r.status)}
+ return r}
+const gdList=async q=>(await(await gdApi('files?pageSize=100&orderBy=name&fields=files(id,name)&q='+encodeURIComponent(q+' and trashed=false'))).json()).files||[];
+const gdFolders=()=>gdList("mimeType='application/vnd.google-apps.folder'");
+const JH={'Content-Type':'application/json'};
+const gdMake=async name=>(await gdApi('files',{method:'POST',headers:JH,body:JSON.stringify({name,mimeType:'application/vnd.google-apps.folder'})})).json();
 async function abDrive(FS,tg,name,manual){
- const SH=plug('Share');
- try{if(!SH)throw new Error('the Capacitor Share plugin is missing');
-  if(!manual&&!await dlg({title:'Send backup to Google Drive?',msg:'A new backup is ready. Choose Drive on the next screen.',ok:'Choose Drive'}))return;
-  await FS.copy({from:`${tg.sub}/${name}`,directory:tg.dir,to:name,toDirectory:'CACHE'});
-  const{uri}=await FS.getUri({path:name,directory:'CACHE'});
-  await SH.share({title:name,files:[uri]});
- }catch(e){const m=String(e&&e.message||e);if(!/cancel/i.test(m))toast('Saved on phone, but not sent to Drive: '+m,true)}}
+ try{
+  if(!abGet().folder)throw new Error('choose a Drive folder in Settings');
+  if((!gdTok||Date.now()>gdUntil)&&!manual&&!await dlg({title:'Upload backup to Google Drive?',msg:'You may be asked to sign in to Google.',ok:'Upload'}))return;
+  const folder=abGet().folder,{uri}=await FS.getUri({path:`${tg.sub}/${name}`,directory:tg.dir});
+  const blob=await(await fetch(window.Capacitor.convertFileSrc(uri))).blob();
+  const start=await gdApi('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',{method:'POST',headers:JH,body:JSON.stringify({name,parents:[folder]})});
+  const to=start.headers.get('Location');if(!to)throw new Error('upload could not start');
+  await gdApi(to,{method:'PUT',headers:{'Content-Type':'application/json'},body:blob});
+  toast('Backup uploaded to Google Drive');
+  /* same rule as on the phone: keep the newest few, older ones go to the Drive bin */
+  const old=(await gdList(`'${folder}' in parents and name contains 'hobby-vault-auto-'`)).sort((a,b)=>a.name.localeCompare(b.name)).slice(0,-AB_KEEP);
+  for(const f of old)await gdApi('files/'+f.id,{method:'PATCH',headers:JH,body:'{"trashed":true}'});
+ }catch(e){toast('Saved on phone, but Google Drive failed: '+(e&&e.message||e),true)}}
+/* tap-through folder browser for phone storage */
+async function pickFolder(start,done){
+ const FS=plug('Filesystem'),d=el('dialog','');let at=start;
+ d.style.cssText='width:min(92vw,420px);max-height:80vh;overflow:auto;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:16px;padding:16px';
+ document.body.append(d);d.onclose=()=>d.remove();
+ const btn=(t,f,c='btn ghost sm')=>{const b=el('button',c,esc(t));b.style.margin='4px';b.onclick=f;return b};
+ try{if(FS.requestPermissions)await FS.requestPermissions()}catch(_){}
+ async function draw(){
+  let dirs=[],err='';
+  try{const r=await FS.readdir({path:at,directory:'EXTERNAL_STORAGE'});dirs=(r.files||[]).filter(f=>f.type==='directory'&&f.name[0]!=='.').map(f=>f.name).sort((a,b)=>a.localeCompare(b))}catch(e){err='Could not open this folder.'}
+  d.replaceChildren(el('h2','','Choose folder'),el('p','muted',esc('Phone storage'+(at?' / '+at.split('/').join(' / '):''))));
+  if(at)d.append(btn('\u2190 Up',()=>{at=at.split('/').slice(0,-1).join('/');draw()}));
+  const list=el('div','');dirs.forEach(n=>{const b=btn('\ud83d\udcc1 '+n,()=>{at=at?at+'/'+n:n;draw()});b.style.cssText='display:block;width:100%;text-align:left;margin:4px 0';list.append(b)});
+  if(!dirs.length)list.append(el('p','muted',err||'No folders here.'));d.append(list);
+  if(at){d.append(btn('New "HobbyVault" folder here',async()=>{try{await FS.mkdir({path:at+'/HobbyVault',directory:'EXTERNAL_STORAGE'})}catch(_){}at+='/HobbyVault';draw()}),btn('Use this folder',()=>{done(at);d.close()},'btn sm'))}
+  d.append(btn('Cancel',()=>d.close()))}
+ d.showModal();await draw()}
 /* a backup interrupted mid-write leaves a .part file behind; sweep those before writing a new one */
 async function abSweep(FS,tg){try{const r=await FS.readdir({path:tg.sub,directory:tg.dir});for(const f of r.files||[]){const x=typeof f==='string'?f:f.name;if(/^hobby-vault-auto-.*\.json\.part$/.test(x))await FS.deleteFile({path:`${tg.sub}/${x}`,directory:tg.dir}).catch(()=>{})}}catch(_){}}
 async function autoBackup(manual){
@@ -6795,14 +6836,23 @@ function openSettings(){if($('.sheet.set'))return;const sh=el('div','sheet set')
  function abDraw(){const a=abGet();abBox.replaceChildren();
   if(!isNative()||!plug('Filesystem')){abBox.append(el('p','muted',isNative()?'Automatic backup needs the Capacitor Filesystem plugin.':'Automatic backup works in the Android app only.'));return}
   const row=el('div','srow',`<div><b>Back up automatically</b><small class="hint">${a.on?'On':'Off'}</small></div><span class="sw"></span>`);row.setAttribute('role','switch');row.tabIndex=0;row.setAttribute('aria-checked',a.on);
-  tog(row,()=>{abSet({on:!abGet().on});abDraw();if(abGet().on&&!abGet().last)runNow()});abBox.append(row);
-  const pc=el('div','chips wrap'),pi=el('input','cat');
+  tog(row,()=>{abSet({on:!abGet().on});abDraw()});abBox.append(row);
+  const pc=el('div','chips wrap'),pi=el('button','btn ghost sm','Browse phone folders');
   [['Documents/HobbyVault','Documents'],['Download/HobbyVault','Downloads']].forEach(([v,l])=>{const b=el('button','chip'+(String(a.path).toLowerCase()===v.toLowerCase()?' on':''),esc(l));b.onclick=()=>{abSet({path:v});abDraw()};pc.append(b)});
-  pi.value=a.path;pi.maxLength=120;pi.autocapitalize='off';pi.spellcheck=false;pi.setAttribute('aria-label','Backup folder');
-  pi.onchange=()=>{pi.onchange=null;const c=abClean(pi.value);if(!c){toast('Enter a valid folder path, for example Documents/HobbyVault',true);abDraw();return}abSet({path:c});abDraw()};
-  abBox.append(el('div','','<b>Backup folder</b><small class="muted" style="display:block">A path inside your phone storage. Missing folders are created.</small>'),pc,pi);
-  const dv=el('div','srow',`<div><b>Also send to Google Drive</b><small class="hint">After each backup, pick Drive and a folder. Needs one or two taps.</small></div><span class="sw"></span>`);dv.setAttribute('role','switch');dv.tabIndex=0;dv.setAttribute('aria-checked',!!a.drive);
-  tog(dv,()=>{abSet({drive:!abGet().drive});abDraw()});abBox.append(dv);
+  pi.onclick=()=>pickFolder('',v=>{abSet({path:v});abDraw()});
+  abBox.append(el('div','',`<b>Backup folder on phone</b><small class="muted" style="display:block">Current: ${esc(a.path)}</small>`),pc,pi);
+  {const g=el('div',''),say=e=>toast(String(e&&e.message||e),true),b=(t,f)=>{const x=el('button','btn ghost sm',esc(t));x.style.margin='4px 4px 4px 0';x.onclick=async()=>{x.disabled=true;try{await f()}catch(e){say(e)}x.disabled=false};return x};
+  g.append(el('div','',`<b>Google Drive</b><small class="muted" style="display:block">${a.email?'Signed in as '+esc(a.email):'Not signed in'}</small>`));
+  if(!a.email){const id=el('input','cat');id.placeholder='Paste Web client ID (once)';id.value=a.client;id.setAttribute('aria-label','Google Web client ID');id.oninput=()=>abSet({client:id.value.trim()});
+   g.append(id,b('Sign in with Google',async()=>{await gdLogin();abDraw()}))}
+  else{const chips=el('div','chips wrap');if(a.folder)chips.append(el('button','chip on',esc(a.folderName)));
+   const nm=el('input','cat');nm.value='Hobby Vault backups';nm.setAttribute('aria-label','New Drive folder name');
+   g.append(el('small','muted',a.folder?'Drive folder':'Choose a Drive folder'),chips,
+    b('Show my Drive folders',async()=>{const l=await gdFolders();chips.replaceChildren(...l.map(f=>{const c=el('button','chip'+(f.id===abGet().folder?' on':''),esc(f.name));c.onclick=()=>{abSet({folder:f.id,folderName:f.name});abDraw()};return c}));if(!l.length)toast('No folders yet. Create one below.')}),
+    nm,b('Create Drive folder',async()=>{const n=nm.value.trim();if(!n)return;const f=await gdMake(n);abSet({folder:f.id,folderName:n});abDraw()}),
+    b('Sign out',async()=>{try{await plug('SocialLogin').logout({provider:'google'})}catch(_){}gdTok='';abSet({email:'',folder:'',folderName:'',drive:false});abDraw()}));
+   const sw=el('div','srow',`<div><b>Upload backups to Drive</b></div><span class="sw"></span>`);sw.setAttribute('role','switch');sw.tabIndex=0;sw.setAttribute('aria-checked',!!a.drive);tog(sw,()=>{abSet({drive:!abGet().drive});abDraw()});g.append(sw)}
+  abBox.append(g)}
   const fl=el('div','','<b>Back up every</b>'),fc=el('div','chips wrap');seg(fc,[[1,'Daily'],[7,'Weekly'],[30,'Monthly']],a.days,k=>abSet({days:k}),abDraw);abBox.append(fl,fc);
   abBox.append(el('p','muted',(a.last?'Last automatic backup: '+ago(a.last)+'. ':'No automatic backup yet. ')+`Saved to ${(abTarget(a.path)||{path:'(invalid folder)'}).path}, newest ${AB_KEEP} kept. Old backups are not moved if you change folder. It runs when the app opens and a backup is due.`));
   const b=el('button','btn ghost sm','Back up now');b.disabled=abRun;b.onclick=runNow;abBox.append(b)}
