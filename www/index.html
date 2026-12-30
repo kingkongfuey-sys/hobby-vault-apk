@@ -339,7 +339,7 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-i
 @keyframes shim{to{transform:translateX(100%)}}
 .sk .lab b{background:var(--s2);border-radius:var(--radius-xs);color:transparent}
 .empty{text-align:center;padding:56px var(--sp-5);color:var(--mu)}.empty h2{font:600 var(--t-xl) var(--serif);color:var(--tx);margin:0 0 var(--sp-2)}
-.float{width:88px;margin:0 auto 12px;color:var(--ac);animation:fl 3s ease-in-out infinite}@keyframes fl{50%{transform:translateY(-8px)}}
+.float:has(>.hv-dial){width:max-content}.float{width:88px;margin:0 auto 12px;color:var(--ac);animation:fl 3s ease-in-out infinite}@keyframes fl{50%{transform:translateY(-8px)}}
 .btn{min-height:48px;padding:0 var(--sp-4);border-radius:var(--radius-control);border:1px solid transparent;background:var(--ac);color:var(--acx);font:600 var(--t-md) var(--sans);cursor:pointer;transition:transform var(--dur-fast) var(--ease)}
 .btn:active{transform:scale(.97)}.btn.ghost{background:var(--s2);color:var(--tx);border-color:var(--line)}.btn.danger{background:var(--dg);color:var(--dgx)}
 #add{position:fixed;right:calc(18px + env(safe-area-inset-right));bottom:calc(18px + env(safe-area-inset-bottom));width:60px;height:60px;border-radius:50%;border:0;background:var(--ac);color:var(--acx);display:grid;place-items:center;z-index:var(--z-fab);cursor:pointer;transition:transform var(--dur-fast) var(--ease)}
@@ -5375,9 +5375,18 @@ const AB='hv-autobackup',AB_KEEP=3;
 const abClean=p=>{p=String(p||'').replace(/\\/g,'/').split('/').map(x=>x.trim()).filter(Boolean);return(!p.length||p.some(x=>x==='.'||x==='..'||/[:*?"<>|]/.test(x)))?null:p.join('/')};
 /* a path under Documents uses Capacitor's DOCUMENTS directory (as before); any other path is taken from the root of shared storage */
 const abTarget=p=>{const c=abClean(p);if(!c)return null;const m=c.match(/^documents\/(.+)$/i);return m?{dir:'DOCUMENTS',sub:m[1],path:c}:{dir:'EXTERNAL_STORAGE',sub:c,path:c}};
-const abGet=()=>{const s={on:false,days:7,last:0,tried:0,path:'Documents/HobbyVault'};try{Object.assign(s,JSON.parse(localStorage.getItem(AB)||'{}'))}catch(e){}return s};
+const abGet=()=>{const s={on:false,days:7,last:0,tried:0,path:'Documents/HobbyVault',drive:false};try{Object.assign(s,JSON.parse(localStorage.getItem(AB)||'{}'))}catch(e){}return s};
 const abSet=o=>{try{localStorage.setItem(AB,JSON.stringify({...abGet(),...o}))}catch(e){}};
 let abBusy=false;
+/* Google Drive copy: hands the finished backup to Android's share sheet, where the user picks Drive and a folder */
+async function abDrive(FS,tg,name,manual){
+ const SH=plug('Share');
+ try{if(!SH)throw new Error('the Capacitor Share plugin is missing');
+  if(!manual&&!await dlg({title:'Send backup to Google Drive?',msg:'A new backup is ready. Choose Drive on the next screen.',ok:'Choose Drive'}))return;
+  await FS.copy({from:`${tg.sub}/${name}`,directory:tg.dir,to:name,toDirectory:'CACHE'});
+  const{uri}=await FS.getUri({path:name,directory:'CACHE'});
+  await SH.share({title:name,files:[uri]});
+ }catch(e){const m=String(e&&e.message||e);if(!/cancel/i.test(m))toast('Saved on phone, but not sent to Drive: '+m,true)}}
 /* a backup interrupted mid-write leaves a .part file behind; sweep those before writing a new one */
 async function abSweep(FS,tg){try{const r=await FS.readdir({path:tg.sub,directory:tg.dir});for(const f of r.files||[]){const x=typeof f==='string'?f:f.name;if(/^hobby-vault-auto-.*\.json\.part$/.test(x))await FS.deleteFile({path:`${tg.sub}/${x}`,directory:tg.dir}).catch(()=>{})}}catch(_){}}
 async function autoBackup(manual){
@@ -5405,7 +5414,8 @@ async function autoBackup(manual){
   }catch(e){try{await FS.deleteFile({path:tmp,directory:dir})}catch(_){}throw e}
   try{const r=await FS.readdir({path:tg.sub,directory:dir}),names=(r.files||[]).map(f=>typeof f==='string'?f:f.name).filter(x=>/^hobby-vault-auto-.*\.json$/.test(x)).sort();
    for(const x of names.slice(0,Math.max(0,names.length-AB_KEEP)))await FS.deleteFile({path:`${tg.sub}/${x}`,directory:dir})}catch(_){}
-  abSet({last:Date.now()});toast(`Backup saved to ${tg.path}`)
+  abSet({last:Date.now()});toast(`Backup saved to ${tg.path}`);
+  if(abGet().drive)await abDrive(FS,tg,name,manual)
  }finally{abBusy=false}}
 const abCheck=()=>{const s=abGet(),now=Date.now();
  if(!isNative()||!s.on||now-s.last<s.days*864e5||now-s.tried<6*36e5)return;
@@ -6791,6 +6801,8 @@ function openSettings(){if($('.sheet.set'))return;const sh=el('div','sheet set')
   pi.value=a.path;pi.maxLength=120;pi.autocapitalize='off';pi.spellcheck=false;pi.setAttribute('aria-label','Backup folder');
   pi.onchange=()=>{pi.onchange=null;const c=abClean(pi.value);if(!c){toast('Enter a valid folder path, for example Documents/HobbyVault',true);abDraw();return}abSet({path:c});abDraw()};
   abBox.append(el('div','','<b>Backup folder</b><small class="muted" style="display:block">A path inside your phone storage. Missing folders are created.</small>'),pc,pi);
+  const dv=el('div','srow',`<div><b>Also send to Google Drive</b><small class="hint">After each backup, pick Drive and a folder. Needs one or two taps.</small></div><span class="sw"></span>`);dv.setAttribute('role','switch');dv.tabIndex=0;dv.setAttribute('aria-checked',!!a.drive);
+  tog(dv,()=>{abSet({drive:!abGet().drive});abDraw()});abBox.append(dv);
   const fl=el('div','','<b>Back up every</b>'),fc=el('div','chips wrap');seg(fc,[[1,'Daily'],[7,'Weekly'],[30,'Monthly']],a.days,k=>abSet({days:k}),abDraw);abBox.append(fl,fc);
   abBox.append(el('p','muted',(a.last?'Last automatic backup: '+ago(a.last)+'. ':'No automatic backup yet. ')+`Saved to ${(abTarget(a.path)||{path:'(invalid folder)'}).path}, newest ${AB_KEEP} kept. Old backups are not moved if you change folder. It runs when the app opens and a backup is due.`));
   const b=el('button','btn ghost sm','Back up now');b.disabled=abRun;b.onclick=runNow;abBox.append(b)}
