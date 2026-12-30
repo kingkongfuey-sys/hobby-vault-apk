@@ -75,24 +75,40 @@ jobs:
 
       - name: Patch Gradle for barcode scanner (minSdk 26 + OutSystems repository)
         run: |
-          python3 - <<'PY'
-          import re, sys
-          v = 'android/variables.gradle'
-          s = open(v).read()
-          s, n = re.subn(r'minSdkVersion\s*=\s*\d+', 'minSdkVersion = 26', s)
-          if n != 1:
-              sys.exit('minSdkVersion not found in variables.gradle')
-          open(v, 'w').write(s)
-          b = 'android/build.gradle'
-          s = open(b).read()
-          if 'OutSystemsRD' not in s:
-              i = s.find('allprojects')
-              if i < 0:
-                  sys.exit('allprojects block not found in build.gradle')
-              j = s.find('mavenCentral()', i)
-              if j < 0:
-                  sys.exit('mavenCentral() not found inside allprojects')
-              j += len('mavenCentral()')
-              repo = '''
-                  maven {
-                      url 'https://pkgs.dev.azure.com/OutSystemsRD/9e79bc5b-69b2-4476-9ca5-d67594972a52/_packaging/PublicArtifactRepository/maven/v1'
+          sed -i -E 's/minSdkVersion *= *[0-9]+/minSdkVersion = 26/' android/variables.gradle
+          grep -q 'minSdkVersion = 26' android/variables.gradle || { echo "minSdk patch failed"; exit 1; }
+          grep -q 'OutSystemsRD' android/build.gradle || perl -0pi -e 's/(allprojects\s*\{\s*repositories\s*\{[^}]*?mavenCentral\(\))/$1\n        maven { url "https:\/\/pkgs.dev.azure.com\/OutSystemsRD\/9e79bc5b-69b2-4476-9ca5-d67594972a52\/_packaging\/PublicArtifactRepository\/maven\/v1"; name "Azure"; credentials { username = "optional"; password = "" }; content { includeGroup "com.github.outsystems" } }/s' android/build.gradle
+          grep -q 'OutSystemsRD' android/build.gradle || { echo "repository patch failed"; exit 1; }
+          echo "--- allprojects block after patch ---"
+          sed -n '/allprojects/,/^}/p' android/build.gradle
+
+      - name: Prepare icon assets
+        run: |
+          mkdir -p assets
+          cp logo.png assets/icon.png
+
+      - name: Generate adaptive Android icons
+        run: npx capacitor-assets generate --android
+
+      - name: Use fixed signing key
+        run: |
+          if [ -f android-extra/debug.keystore ]; then
+            mkdir -p ~/.android
+            cp android-extra/debug.keystore ~/.android/debug.keystore
+            echo "Using fixed signing key"
+          else
+            echo "No android-extra/debug.keystore found"
+          fi
+
+      - name: Build APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: hobby-vault-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
