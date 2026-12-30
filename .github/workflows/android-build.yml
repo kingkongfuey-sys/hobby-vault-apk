@@ -41,10 +41,58 @@ jobs:
 
       - name: Check barcode scanner plugin was included
         run: |
-          grep -q "capacitor-barcode-scanner" android/capacitor.settings.gradle \
-            || { echo "Barcode scanner plugin missing - check package.json"; exit 1; }
+          grep -q "capacitor-barcode-scanner" android/capacitor.settings.gradle || { echo "Barcode scanner plugin missing - check package.json"; exit 1; }
           echo "Installed: $(node -p "require('@capacitor/barcode-scanner/package.json').version")"
 
       - name: Swap in MainActivity and widget files
         run: |
-          cp android-extra/MainActivity
+          D=android/app/src/main/java/com/hobbyvault/app
+          cp android-extra/MainActivity.java "$D/MainActivity.java"
+          cp android-extra/WidgetProvider.java "$D/WidgetProvider.java"
+          cp -r android-extra/res/xml android/app/src/main/res/
+          cp -r android-extra/res/layout android/app/src/main/res/
+          cp -r android-extra/res/drawable android/app/src/main/res/
+          test -f "$D/MainActivity.java" || { echo "MainActivity copy failed"; exit 1; }
+          test -f "$D/WidgetProvider.java" || { echo "WidgetProvider copy failed"; exit 1; }
+
+      - name: Patch manifest (camera permission + widget receiver)
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA"/>\
+          <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>\
+          <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>\
+          <uses-feature android:name="android.hardware.camera" android:required="false"/>\
+          <application|' $M
+          sed -i 's|</application>| <receiver android:name=".WidgetProvider" android:exported="false">\
+              <intent-filter>\
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>\
+              </intent-filter>\
+              <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick_add"/>\
+            </receiver>\
+          </application>|' $M
+          grep -q 'CAMERA' $M || { echo "manifest patch failed"; exit 1; }
+          grep -q 'APPWIDGET_UPDATE' $M || { echo "receiver patch failed"; exit 1; }
+
+      - name: Patch Gradle for barcode scanner (minSdk 26 + OutSystems repository)
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          v = 'android/variables.gradle'
+          s = open(v).read()
+          s, n = re.subn(r'minSdkVersion\s*=\s*\d+', 'minSdkVersion = 26', s)
+          if n != 1:
+              sys.exit('minSdkVersion not found in variables.gradle')
+          open(v, 'w').write(s)
+          b = 'android/build.gradle'
+          s = open(b).read()
+          if 'OutSystemsRD' not in s:
+              i = s.find('allprojects')
+              if i < 0:
+                  sys.exit('allprojects block not found in build.gradle')
+              j = s.find('mavenCentral()', i)
+              if j < 0:
+                  sys.exit('mavenCentral() not found inside allprojects')
+              j += len('mavenCentral()')
+              repo = '''
+                  maven {
+                      url 'https://pkgs.dev.azure.com/OutSystemsRD/9e79bc5b-69b2-4476-9ca5-d67594972a52/_packaging/PublicArtifactRepository/maven/v1'
