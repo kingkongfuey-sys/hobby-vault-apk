@@ -44,10 +44,6 @@ jobs:
           grep -q "capacitor-barcode-scanner" android/capacitor.settings.gradle || { echo "Barcode scanner plugin missing - check package.json"; exit 1; }
           echo "Installed: $(node -p "require('@capacitor/barcode-scanner/package.json').version")"
 
-      - name: Check Google sign-in plugin was included
-        run: |
-          grep -q "capgo-capacitor-social-login" android/capacitor.settings.gradle || { echo "Social login plugin missing - check package.json"; exit 1; }
-
       - name: Swap in MainActivity and widget files
         run: |
           D=android/app/src/main/java/com/hobbyvault/app
@@ -97,12 +93,9 @@ jobs:
       - name: Use fixed signing key
         run: |
           K=android-extra/debug.keystore
-          [ -f "$K" ] || { echo "No $K - Google sign-in needs a fixed key"; exit 1; }
+          [ -f "$K" ] || { echo "No $K - updates need the same key"; exit 1; }
           mkdir -p ~/.android
           cp "$K" ~/.android/debug.keystore
-          echo "--- For the Android OAuth client in Google Cloud ---"
-          echo "Package name: com.hobbyvault.app"
-          keytool -list -v -keystore "$K" -storepass android -alias androiddebugkey | grep 'SHA1:'
 
       - name: Build APK
         run: |
