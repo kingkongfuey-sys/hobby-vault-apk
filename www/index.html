@@ -1304,6 +1304,28 @@ async function syncDescendantProfiles(colId){
  allI.forEach(i=>{if(!ids.has(i.parentId))return;const want=profOf(byId.get(i.parentId))||null;if((i.pointsProfileId||null)!==want){i.pointsProfileId=want;chg.push(i)}});
  if(chg.length)await DB.putMany([],chg,[])}
 
+/* camera: ask for full HD, start on the main rear lens, then set focus and a modest zoom */
+const HV_LENS='hv-cam-lens';
+async function hvRearCams(){try{return(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&/back|rear|environment/i.test(d.label))}catch(_){return[]}}
+async function hvOpenCam(){
+ const get=v=>navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920},height:{ideal:1080},...v},audio:false});
+ const any=()=>get({facingMode:{ideal:'environment'}}),byId=id=>get({deviceId:{exact:id}});
+ let saved=null;try{saved=localStorage.getItem(HV_LENS)}catch(_){}
+ if(saved){try{return await byId(saved)}catch(_){}}
+ const s=await any(),main=(await hvRearCams()).find(d=>/camera2? 0\b/i.test(d.label));
+ const now=(s.getVideoTracks()[0].getSettings()||{}).deviceId;
+ if(!main||main.deviceId===now)return s;
+ s.getTracks().forEach(t=>t.stop());
+ try{return await byId(main.deviceId)}catch(_){return any()}}
+const hvCaps=t=>{try{return(t&&t.getCapabilities&&t.getCapabilities())||{}}catch(_){return{}}};
+const hvSet=async(t,c)=>{try{await t.applyConstraints({advanced:[c]})}catch(_){}};
+async function hvTune(track,tries=0){if(!track||track.readyState!=='live')return;const c=hvCaps(track);
+ if(!c.focusMode&&!c.zoom&&tries<10){setTimeout(()=>hvTune(track,tries+1),250);return}
+ if((c.focusMode||[]).includes('continuous'))await hvSet(track,{focusMode:'continuous'});
+ /* 2x lets the phone sit far enough from the barcode for the lens to focus */
+ if(c.zoom&&c.zoom.max>=1.5)await hvSet(track,{zoom:Math.min(2,c.zoom.max)})}
+async function hvRefocus(track){const m=hvCaps(track).focusMode||[];if(!m.includes('single-shot'))return;
+ await hvSet(track,{focusMode:'single-shot'});if(m.includes('continuous'))setTimeout(()=>{track.readyState==='live'&&hvSet(track,{focusMode:'continuous'})},1500)}
 /* torch: phones often report the capability only once the camera is running, so keep checking briefly */
 function wireTorch(track,btn){let on=false,tries=0;
  const check=()=>{if(!track||track.readyState!=='live')return;
@@ -2911,10 +2933,10 @@ function bcWebScan(title,typeOnly){return new Promise(async res=>{
  try{let fm=[];try{fm=await BarcodeDetector.getSupportedFormats()}catch(_){}
   const want=['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf','qr_code'].filter(f=>!fm.length||fm.includes(f));
   const det=new BarcodeDetector(want.length?{formats:want}:undefined);
-  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+  stream=await hvOpenCam();
   if(fin){stream.getTracks().forEach(t=>t.stop());return}
   const v=$('video',d);v.srcObject=stream;$('.bc-cam',d).hidden=false;await v.play();msg.textContent='Hold the barcode inside the frame. It is read automatically.';
-  const tr=stream.getVideoTracks()[0];wireTorch(tr,$('.bc-torch',d));
+  const tr=stream.getVideoTracks()[0];hvTune(tr);v.onclick=()=>hvRefocus(tr);wireTorch(tr,$('.bc-torch',d));
   let last='',hits=0;const loop=async()=>{if(!live)return;
    try{if(v.readyState>=2){const r=await det.detect(v),b=r&&r[0];if(b&&b.rawValue){const val=bcFmt(b.rawValue,b.format),z=bcNorm(val);
       if(z&&z.valid!==false){if(val===last)hits++;else{last=val;hits=1}if(hits>=2){try{navigator.vibrate&&navigator.vibrate(30)}catch(_){}return end(val)}}}}}catch(_){}
@@ -3308,7 +3330,7 @@ function bcSession(o={}){return new Promise(async resolve=>{
  const single=o.mode==='single',vid0=(VAULT&&VAULT.id)||V0,cur0=cur;
  const bd=el('div','backdrop hvs-bd'),pn=el('div','hvs'+(single?' single':''));pn.setAttribute('role','dialog');pn.setAttribute('aria-modal','true');pn.setAttribute('aria-label',o.title||'Scanner');
  pn.innerHTML=`<div class="hvs-head"><b class="hvs-t"></b><span class="hvs-count" aria-live="polite"></span><span class="hvs-sp"></span>
-  <button type="button" class="hvs-ib hvs-kb" aria-label="Type a code">${HVS_ICO.kb}</button><button type="button" class="hvs-ib hvs-torch" aria-label="Torch" aria-pressed="false" hidden>${HVS_ICO.torch}</button><button type="button" class="hvs-ib hvs-x" aria-label="Close scanner">${HVS_ICO.x}</button></div>
+  <button type="button" class="hvs-ib hvs-kb" aria-label="Type a code">${HVS_ICO.kb}</button><button type="button" class="hvs-ib hvs-lens" aria-label="Switch camera lens" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14-4M4 4v4h4M4 13a8 8 0 0 0 14 4M20 20v-4h-4"/></svg></button><button type="button" class="hvs-ib hvs-torch" aria-label="Torch" aria-pressed="false" hidden>${HVS_ICO.torch}</button><button type="button" class="hvs-ib hvs-x" aria-label="Close scanner">${HVS_ICO.x}</button></div>
  <div class="hvs-cam"><video playsinline muted></video><div class="hvs-aim"><i></i><i></i><i></i><i></i><b class="hvs-laser"></b></div><div class="hvs-flash"></div><p class="hvs-msg"></p></div>
  <form class="hvs-typed" hidden><input inputmode="numeric" autocomplete="off" maxlength="64" placeholder="Type the barcode number" aria-label="Barcode number"><button class="btn sm" type="submit">Add</button></form>
  ${single?'':'<div class="hvs-dest"></div><ul class="hvs-list" aria-label="Scanned items"></ul><div class="hvs-foot"><button type="button" class="btn hvs-save" disabled>Save</button></div>'}
@@ -3321,17 +3343,22 @@ function bcSession(o={}){return new Promise(async resolve=>{
  let paintPref='paints';const curName=cur0===ROOT?null:((await DB.get('collections',cur0).catch(()=>null))||{}).name||null; /* 'paints' = the Paints vault, 'here' = the vault that is open */
  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
  /* ---------- camera ---------- */
+ const lensB=$('.hvs-lens',pn);let switching=false;
+ lensB.onclick=async()=>{if(switching||!stream)return;switching=true;
+  const l=await hvRearCams(),now=(stream.getVideoTracks()[0].getSettings()||{}).deviceId,i=l.findIndex(d=>d.deviceId===now),next=l[(i+1)%l.length];
+  if(next){try{localStorage.setItem(HV_LENS,next.deviceId)}catch(_){}stopCam();await startCam();toast('Lens '+((i+1)%l.length+1)+' of '+l.length)}switching=false};
  const stopCam=()=>{clearTimeout(timer);try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(_){}stream=null};
  const startCam=async()=>{if(stream||fin)return;
   if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){camFail('This device does not offer a camera to the app.');return}
   try{msg.textContent='Starting camera\u2026';
-   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+   stream=await hvOpenCam();
    if(fin){stopCam();return}video.srcObject=stream;await video.play();camBox.classList.add('on');msg.textContent=single?'Point at a barcode':'Point at barcodes \u2013 any angle';
-   const tr=stream.getVideoTracks()[0];try{await tr.applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(_){}
-   wireTorch(tr,$('.hvs-torch',pn));
+   const tr=stream.getVideoTracks()[0];hvTune(tr);video.onclick=()=>hvRefocus(tr);
+   const tb=$('.hvs-torch',pn);tb.hidden=true;wireTorch(tr,tb);
+   hvRearCams().then(l=>{lensB.hidden=l.length<2});
    if(!det&&'BarcodeDetector' in window){try{let fm=[];try{fm=await BarcodeDetector.getSupportedFormats()}catch(_){}const want=['ean_13','ean_8','upc_a','upc_e','code_128'].filter(f=>!fm.length||fm.includes(f));
      if(want.length)det=new BarcodeDetector({formats:want})}catch(_){det=null}}
-   loop()}
+   clearTimeout(timer);loop()}
   catch(e){camFail(e&&e.name==='NotAllowedError'?'Camera permission was refused. Allow it in Android settings, or type the code.':'The camera could not start. You can type the code instead.')}};
  const camFail=t=>{camBox.classList.add('fail');msg.textContent=t;typed.hidden=false;tin.focus();
   const P=(window.Capacitor&&window.Capacitor.Plugins)||{};if(isNative()&&P.CapacitorBarcodeScanner&&!$('.hvs-full',camBox)){const b=el('button','btn sm ghost hvs-full','Use full-screen scanner');b.type='button';
