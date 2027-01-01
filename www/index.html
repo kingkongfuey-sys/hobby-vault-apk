@@ -962,6 +962,7 @@ input,textarea,select{border-radius:12px}
 </style>
 <style>
 .cdot{display:none}
+.hv-tick{display:flex;flex-direction:row;align-items:center;gap:10px;min-height:44px}.hv-tick input{width:22px;height:22px;flex:none;margin:0}
 body .top .tr .ib{flex:none;box-sizing:border-box;width:40px;height:40px;min-width:40px;min-height:40px;max-height:40px;padding:0;border-radius:50%}
 .content.cmp .grid{grid-template-columns:1fr!important;gap:3px!important}
 .content.cmp .card{display:flex!important;flex-direction:row!important;align-items:center!important;gap:10px;min-height:36px!important;height:auto!important;padding:4px 10px!important;border-radius:8px!important;contain-intrinsic-size:auto 36px!important;box-shadow:none}
@@ -988,7 +989,7 @@ s.onclick=end;addEventListener('keydown',end,{once:true});setTimeout(end,calm?70
 <main id="stage"></main>
 <button id="add" aria-label="Add"></button>
 <div id="toasts" role="status" aria-live="polite"></div>
-<div id="selbar" role="toolbar" aria-label="Selected items"><div class="r1"><button class="ib" id="sx" aria-label="Cancel selection"></button><b id="sn" aria-live="polite">0 selected</b><button class="btn ghost sm" id="sall">Select all</button></div><div class="r2"><button class="btn ghost sm" data-a="st">Status</button><button class="btn ghost sm" data-a="cat">Category</button><button class="btn ghost sm" data-a="mv">Move</button><button class="btn ghost sm" data-a="sv">Send</button><button class="btn ghost sm danger" data-a="del">Delete</button></div></div>
+<div id="selbar" role="toolbar" aria-label="Selected items"><div class="r1"><button class="ib" id="sx" aria-label="Cancel selection"></button><b id="sn" aria-live="polite">0 selected</b><button class="btn ghost sm" id="sall">Select all</button></div><div class="r2"><button class="btn ghost sm" data-a="st">Status</button><button class="btn ghost sm" data-a="pt">Paints</button><button class="btn ghost sm" data-a="cat">Category</button><button class="btn ghost sm" data-a="mv">Move</button><button class="btn ghost sm" data-a="sv">Send</button><button class="btn ghost sm danger" data-a="del">Delete</button></div></div>
 <script>
 'use strict';
 /* ---------- global press flash ----------
@@ -1190,7 +1191,7 @@ function normVaultRec(v){v=v&&typeof v==='object'?v:{};const d=defaultVault();
   rootId:typeof v.rootId==='string'&&v.rootId?v.rootId:d.rootId,color:v.color||null,archived:!!v.archived,
   /* legacy default: before the per-vault Points switch existed every vault had points, so a MISSING
      features.points means "on"; only an explicitly stored false disables it (Issue 7) */
-  features:{points:vpts===null?true:vpts},icon:cleanIcon(v.icon),fields:cleanFields(v.fields),
+  features:{points:vpts===null?true:vpts,...(v.features&&typeof v.features.paints==='boolean'?{paints:v.features.paints}:{})},icon:cleanIcon(v.icon),fields:cleanFields(v.fields),
   statuses:sts.length?sts:d.statuses,battleReadyKey:br,terms:v.terms&&Array.isArray(v.terms.item)&&Array.isArray(v.terms.collection)?v.terms:d.terms,
   /* per-vault settings are whitelisted and type-checked: a backup (or any other source) cannot inject
      arbitrary keys into VAULT.settings, which vSet() would otherwise trust blindly */
@@ -1888,12 +1889,13 @@ async function xferBatch(kind,ids,tvId,copy){
 
 /* ---------- multi-select ---------- */
 const SEL=new Set();
-function syncSel(){document.body.classList.toggle('selmode',SEL.size>0);const n=$('#sn');if(n)n.textContent=SEL.size+' selected'}
+function syncSel(){const pb=$('#selbar [data-a=pt]');if(pb)pb.hidden=!hvPaintsOn(VAULT&&VAULT.id);document.body.classList.toggle('selmode',SEL.size>0);const n=$('#sn');if(n)n.textContent=SEL.size+' selected'}
 function clearSel(){if(!SEL.size)return;SEL.clear();document.querySelectorAll('.card.sel').forEach(c=>c.classList.remove('sel'));syncSel()}
 function toggleSel(id,c){SEL.has(id)?SEL.delete(id):SEL.add(id);c.classList.toggle('sel',SEL.has(id));syncSel()}
 async function bulk(a){
  const v=live(),recs=(await DB.all('items')).filter(i=>SEL.has(i.id)),n=recs.length;
  if(!v||!n){clearSel();return}
+ if(a==='pt')return hvBulkPaints(recs);
  const word=W.item(n),cards=()=>[...v.querySelectorAll('.card.sel')],undo=()=>cards().forEach(c=>c.getAnimations().forEach(x=>x.cancel()));
  if(a==='st'){const k=await dlg({title:`Set status for ${word}`,choices:STATUS.map(([k,l])=>({label:l,value:k}))});if(!k)return;
   const old=recs.map(r=>({id:r.id,status:r.status,split:r.split?{...r.split}:undefined}));
@@ -2472,10 +2474,12 @@ function paint(v,anim){const D=v._d,q=S.q.trim().toLowerCase(),dir=S.sort==='za'
  if(anim)M.fade(box,0,1,'fast')}
 
 async function menu(kind,rec,cardEl,v){const store=kind==='c'?'collections':'items';
- const a=await dlg({title:rec.name,choices:[{label:'Rename',value:'r'},...(kind==='c'?[{label:rec.icon?'Change photo':'Set photo',pick:1},...(rec.icon?[{label:'Remove photo',value:'ri'}]:[]),{label:'Set colour',value:'col'},{label:rec.look&&lookOK(rec.look)?'Theme: '+lookName(rec.look):'Set theme',value:'th'},...(S.sort==='manual'?[{label:'Move up',value:'mu'},{label:'Move down',value:'md'}]:[])]:[]),{label:'Move',value:'m'},...(kind==='i'?[{label:'Duplicate',value:'p'}]:[]),{label:'Send to another vault\u2026',value:'sv'},{label:'Delete',value:'d',danger:1}]});
+ const a=await dlg({title:rec.name,choices:[{label:'Rename',value:'r'},...(kind==='i'?[{label:'Select',value:'sel'}]:[]),...(kind==='c'?[{label:rec.icon?'Change photo':'Set photo',pick:1},...(rec.icon?[{label:'Remove photo',value:'ri'}]:[]),{label:'Set colour',value:'col'},...(hvPaintsOn(rec.vaultId)?[{label:'Standard paints',value:'sp'}]:[]),{label:rec.look&&lookOK(rec.look)?'Theme: '+lookName(rec.look):'Set theme',value:'th'},...(S.sort==='manual'?[{label:'Move up',value:'mu'},{label:'Move down',value:'md'}]:[])]:[]),{label:'Move',value:'m'},...(kind==='i'?[{label:'Duplicate',value:'p'}]:[]),{label:'Send to another vault\u2026',value:'sv'},{label:'Delete',value:'d',danger:1}]});
  if(a&&a.file){const b=await cropPhoto(a.file,{square:true});if(b){rec.icon=b;await DB.put(store,rec);await fill(v,{quiet:1});toast('Photo updated')}}
  if(a==='col'){const k=await pickColour(rec.color);if(k!==undefined){if(k)rec.color=k;else delete rec.color;await DB.put(store,rec);await fill(v,{quiet:1});toast(k?'Colour set':'Colour removed')}}
  if(a==='th'){const r=await pickLook(rec.look&&lookOK(rec.look)?rec.look:null,true,'Inherit (parent, vault or app theme)');if(r!==undefined){if(r)rec.look=r;else delete rec.look;await DB.put(store,rec);syncCollLook(await pathOf(cur));toast(r?'Theme set':'Theme cleared')}}
+ if(a==='sp')await hvStdDlg(rec);
+ if(a==='sel'){toggleSel(rec.id,cardEl);return}
  if(a==='ri'){delete rec.icon;await DB.put(store,rec);await fill(v,{quiet:1});toast('Photo removed')}
  if(a==='r'){const n=await dlg({title:`Rename ${kind==='c'?W.c1:W.s1}`,input:rec.name,ok:'Save'});
   if(n&&await okName(n,rec.parentId,kind,rec.id)){rec.name=n;await DB.put(store,rec);await fill(v,{quiet:1});toast('Renamed')}}
@@ -3112,7 +3116,11 @@ async function bcItemSection(sh,it){const slot=$('.bc-slot',sh);if(!slot)return;
    const row=el('div','bc-prow '+cls);row.append(bcSw(hex));const tx=el('div','bc-pt'),b=el('b'),s=el('small','muted');b.textContent=name;s.textContent=sub;tx.append(b,s);row.append(tx);
    if(own&&own.id!==it.id&&(own.vaultId||V0)===((VAULT&&VAULT.id)||V0))row.append(btn('Open',()=>openItem(own.id)));
    const rm=btn('Remove',async()=>{it.paintRefs=(it.paintRefs||[]).filter((_,j)=>j!==ix);await save();await drawPaints()});rm.setAttribute('aria-label','Remove '+name);row.append(rm);plist.append(row)})};
- $('.bc-pa',slot).onclick=guard(async()=>{const p=await bcPaintPicker(it);if(p)await addRef(p)});
+ $('.bc-pa',slot).onclick=guard(async()=>{const p=await bcPaintPicker(it);if(!p)return;if(!p.all)return addRef(p);for(const r of p.all)if(!(it.paintRefs||[]).some(y=>hvSameRef(r,y)))await addRef(r)});
+ if(!hvPaintsOn(it.vaultId))plist.closest('section').hidden=true;
+ const hb=$('.bc-hb',plist.closest('section'));
+ hb.append(btn('Copy',async()=>{const l=it.paintRefs||[];if(!l.length)return toast('No paints to copy yet');hvSetClip(l);toast(`Copied ${l.length} paints`)}),btn('Paste',async()=>{const l=hvClip();if(!l.length)return toast('Copy paints from a model first');let n=0;for(const r of l)if(!(it.paintRefs||[]).some(y=>hvSameRef(r,y))&&await addRef(r))n++;toast(n?`Pasted ${n} paints`:'Already has those paints')}));
+ hb.style.flexWrap='wrap';
  $('.bc-ps',slot).onclick=guard(async()=>{const raw=await bcScan('Scan a paint pot');if(!raw)return;const r=await bcLookup(raw);if(r.bad)return toast('That is not a readable barcode',true);
   const own=r.owned.map(o=>o.item).filter(x=>x.id!==it.id),p=own.find(bcIsPaintItem)||own[0];
   if(p){if(await addRef(p.id))toast(`Linked \u201c${p.name}\u201d`);return}
@@ -3129,14 +3137,32 @@ function bcPaintPicker(it){return new Promise(async resolve=>{const{bd,d,close}=
  const seen=new Map();cat.forEach(r=>{const k=(r.br+'|'+r.n+'|'+r.rg).toLowerCase(),o=seen.get(k);if(!o||(!o.hex&&r.hex))seen.set(k,r)});
  const catU=[...seen.values()].map(r=>({...r,s:[r.n,r.br,r.rg,r.pc,r.ty].join(' ').toLowerCase()})).sort((a,b)=>a.n.localeCompare(b.n));
  const row=(name,sub,hex,tag,fn)=>{const b=el('button','bc-opt');b.type='button';b.append(bcSw(hex));const t=el('span','bc-pt'),n=el('b'),s=el('small','muted');n.textContent=name;s.textContent=sub;t.append(n,s);const g=el('small','bc-tag');g.textContent=tag;b.append(t,g);b.onclick=fn;return b};
+ const std=it.parentId?await hvStdFor(it.parentId):[];
  const draw=()=>{const words=q.value.trim().toLowerCase().split(/\s+/).filter(Boolean),hit=s=>words.every(w=>s.includes(w));box.replaceChildren();
+  const st=std.filter(p=>hit((p.name+' '+p.sub).toLowerCase()));if(st.length){box.append(el('p','bc-grp','Standard for this collection'));if(!words.length&&st.length>1)box.append(row(`Add all ${st.length}`,'Every standard paint','', '',()=>end({all:std.map(p=>p.ref)})));st.forEach(p=>box.append(row(p.name,p.sub,p.hex,'Standard',()=>end(p.ref))))}
   const ow=owned.filter(x=>!words.length||hit([x.name,x.category,x.product&&x.product.br,x.product&&x.product.rg,x.product&&x.product.pc].join(' ').toLowerCase())).slice(0,80);
-  if(ow.length){box.append(el('p','bc-grp','Your paints'));ow.forEach(x=>box.append(row(x.name,[x.product&&x.product.br,x.product&&x.product.rg].filter(Boolean).join(' \u00b7 ')||bcVaultOf(x),x.product&&x.product.hex,'Owned',()=>end(x.id))))}
+  if(ow.length){box.append(el('p','bc-grp','Your paints'));ow.forEach(x=>box.append(row(x.name,[x.product&&x.product.br,x.product&&x.product.rg].filter(Boolean).join(' \u00b7 ')||bcVaultOf(x),hvPaintHex(x),'Owned',()=>end(x.id))))}
   if(words.length){const cs=catU.filter(r=>hit(r.s)).slice(0,60);if(cs.length){box.append(el('p','bc-grp','Paint catalogue'));
     cs.forEach(r=>box.append(row(r.n,[r.br,r.rg,r.pc].filter(Boolean).join(' \u00b7 '),r.hex,'Not owned',()=>end({cat:r.pid||(r.br+'|'+r.n),pid:r.pid||'',n:r.n,br:r.br||'',rg:r.rg||'',hex:r.hex||'',pc:r.pc||''}))))}}
   else box.append(el('p','muted',catU.length?`Type to search ${catU.length.toLocaleString()} catalogue paints.`:'Download the barcode library (Settings \u2192 Barcodes) to search the full Citadel, Vallejo, Army Painter and Pro Acryl ranges.'));
   if(words.length&&!box.children.length)box.append(el('p','muted','No paints match that search.'))};
  q.addEventListener('input',draw);draw();q.focus()})}
+/* paint sets: per-vault switch, collection standard paints, copy and bulk add */
+const hvPaintsOn=vid=>{const v=VAULTS.find(x=>x.id===(vid||V0));if(!v||hvIsPaintVault(v))return false;const f=v.features&&v.features.paints;return typeof f==='boolean'?f:v.tpl==='w'||!!v.battleReadyKey};
+const hvSameRef=(a,b)=>typeof a==='string'||typeof b==='string'?a===b:(a.pid&&b.pid?a.pid===b.pid:a.n===b.n&&a.br===b.br);
+async function hvAddRefs(id,refs){const r=await DB.get('items',id),l=Array.isArray(r.paintRefs)?r.paintRefs.slice():[];let n=0;for(const x of refs)if(x!==id&&!l.some(y=>hvSameRef(x,y))){l.push(x);n++}if(n){r.paintRefs=l;await DB.put('items',r)}return n}
+async function hvStdFor(colId){const out=[],seen=new Set();let id=colId,i=0;while(id&&i++<64){const c=await DB.get('collections',id).catch(()=>null);if(!c)break;(c.stdPaints||[]).forEach(p=>{if(!out.some(o=>hvSameRef(o.ref,p.ref)))out.push(p)});if(seen.has(c.parentId))break;seen.add(id);id=c.parentId}return out}
+async function hvRefInfo(ref){if(typeof ref!=='string')return{ref,name:ref.n,sub:[ref.br,ref.rg].filter(Boolean).join(' · '),hex:ref.hex||''};const x=await DB.get('items',ref);return{ref,name:x?x.name:'Paint',sub:'Owned',hex:x?hvPaintHex(x):''}}
+const hvClip=()=>{try{return JSON.parse(localStorage.getItem('hv-paintclip'))||[]}catch(_){return[]}};
+const hvSetClip=l=>{try{localStorage.setItem('hv-paintclip',JSON.stringify(l))}catch(_){}};
+async function hvStdDlg(col){for(;;){const l=col.stdPaints||[];
+ const c=await dlg({title:'Standard paints: '+col.name,msg:l.length?'Tap a paint to remove it.':'None yet. Paints added here are offered first for every model in this collection.',choices:[{label:'+ Add a paint',value:'add'},...l.map((p,i)=>({label:'Remove '+p.name,value:'x'+i}))]});
+ if(!c)return;if(c==='add'){const r=await bcPaintPicker({id:null});if(r&&!r.all&&!l.some(p=>hvSameRef(p.ref,r)))col.stdPaints=[...l,await hvRefInfo(r)]}else col.stdPaints=l.filter((_,i)=>'x'+i!==c);
+ await DB.put('collections',col)}}
+async function hvBulkPaints(recs){const std=await hvStdFor(cur),clip=hvClip();
+ const c=await dlg({title:`Paints for ${recs.length} selected`,msg:'Paints are added to what each one already has.',choices:[{label:'Choose a paint',value:'p'},...(std.length?[{label:`Add standard paints (${std.length})`,value:'s'}]:[]),...(clip.length?[{label:`Paste copied paints (${clip.length})`,value:'c'}]:[])]});
+ if(!c)return;let refs=c==='s'?std.map(p=>p.ref):clip;if(c==='p'){const r=await bcPaintPicker({id:null,parentId:cur});if(!r)return;refs=r.all||[r]}
+ let n=0;for(const r of recs)if(await hvAddRefs(r.id,refs))n++;clearSel();toast(n?`Paints added to ${n}`:'They already have those paints')}
 async function bcSaveFile(name,text){
  if(isNative()){const FS=plug('Filesystem'),SH=plug('Share');if(!FS||!SH)throw new Error('Saving files needs the Capacitor Filesystem and Share plugins');
   await FS.writeFile({path:name,directory:'CACHE',encoding:'utf8',data:text});const{uri}=await FS.getUri({path:name,directory:'CACHE'});
@@ -7042,7 +7068,9 @@ async function openVaultSettings(tv,onClose){if($('.sheet.vsm'))return;
   const hero=el('div','vs-hero');hero.innerHTML=`<span class="vs-ico" aria-hidden="true"></span><div class="vs-ht"><small class="vs-kind"></small></div>`;
   const nameSec=byH('Name'),vnI=$('.vn',sh);vnI.classList.add('vs-name');vnI.placeholder='Vault name';$('.vs-ht',hero).prepend(vnI);if(nameSec)nameSec.remove();
   const sub=el('small','vs-sub');$('.vs-ht',hero).append(sub);
-  const TABS=[['look','Look',['Icon','Colour','Theme']],['track','Tracking',['Statuses','Target','Warhammer MFM Points','Battle Ready']],['details','Details',['Custom fields','Card fields','Terminology','Defaults for this vault']],['manage','Manage',['Export this vault','Split vault','Archive','Delete vault']]];
+  const TABS=[['look','Look',['Icon','Colour','Theme']],['track','Tracking',['Statuses','Target','Warhammer MFM Points','Battle Ready','Paints']],['details','Details',['Custom fields','Card fields','Terminology','Defaults for this vault']],['manage','Manage',['Export this vault','Split vault','Archive','Delete vault']]];
+  if(!hvIsPaintVault(VAULT)){const x=el('section'),h=el('h3','', 'Paints'),l=el('label','hv-tick'),c=el('input');c.type='checkbox';c.checked=hvPaintsOn(VAULT.id);
+   c.onchange=guard(async()=>{VAULT.features={...(VAULT.features||{}),paints:c.checked};await DB.put('vaults',VAULT)});l.append(c,' This vault uses paints');x.append(h,l);body.append(x)}
   const nav=el('div','vs-tabs');nav.setAttribute('role','tablist');nav.setAttribute('aria-label','Vault settings sections');
   const panes=TABS.map(([k,l,hs])=>{const p=el('div','vs-pane');p.dataset.k=k;p.setAttribute('role','tabpanel');p.setAttribute('aria-label',l);hs.forEach(h=>{const x=byH(h);if(x)p.append(x)});return p});
   secs.forEach(x=>{if(x.isConnected&&x.parentNode===body)panes[2].append(x)}); /* anything unlisted lands in Details rather than vanishing */
