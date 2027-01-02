@@ -989,7 +989,7 @@ s.onclick=end;addEventListener('keydown',end,{once:true});setTimeout(end,calm?70
 <main id="stage"></main>
 <button id="add" aria-label="Add"></button>
 <div id="toasts" role="status" aria-live="polite"></div>
-<div id="selbar" role="toolbar" aria-label="Selected items"><div class="r1"><button class="ib" id="sx" aria-label="Cancel selection"></button><b id="sn" aria-live="polite">0 selected</b><button class="btn ghost sm" id="sall">Select all</button></div><div class="r2"><button class="btn ghost sm" data-a="st">Status</button><button class="btn ghost sm" data-a="pt">Paints</button><button class="btn ghost sm" data-a="cat">Category</button><button class="btn ghost sm" data-a="mv">Move</button><button class="btn ghost sm" data-a="sv">Send</button><button class="btn ghost sm danger" data-a="del">Delete</button></div></div>
+<div id="selbar" role="toolbar" aria-label="Selected items"><div class="r1"><button class="ib" id="sx" aria-label="Cancel selection"></button><b id="sn" aria-live="polite">0 selected</b><button class="btn ghost sm" id="sall">Select all</button></div><div class="r2"><button class="btn ghost sm" data-a="st">Status</button><button class="btn ghost sm" data-a="pt">Paints</button><button class="btn ghost sm" data-a="cat">Category</button><button class="btn ghost sm" data-a="pty" hidden>Type</button><button class="btn ghost sm" data-a="mv">Move</button><button class="btn ghost sm" data-a="sv">Send</button><button class="btn ghost sm danger" data-a="del">Delete</button></div></div>
 <script>
 'use strict';
 /* ---------- global press flash ----------
@@ -1153,7 +1153,7 @@ const SET=(()=>{const K='hv-settings';let s={theme:null,look:'classic',accent:'b
  try{Object.assign(s,JSON.parse(localStorage.getItem(K)||'{}'))}catch(e){}
  if(s.look&&!lookOK(s.look))s.look='classic'; /* a removed theme falls back to Classic */
  const sys=matchMedia('(prefers-color-scheme: light)'),theme=()=>s.theme==='dark'?'dark':'light';
- const apply=()=>{const t=theme(),r=document.documentElement,a=(ACC[s.accent]||ACC.brass)[t];r.dataset.theme=t;r.dataset.motion=s.motion?'on':'off';r.dataset.fx=s.fx===false?'off':'on';r.dataset.layout=(window.HV_VL||s.layout)==='grid'?'grid':'list';
+ const apply=()=>{const t=theme(),r=document.documentElement,a=(ACC[s.accent]||ACC.brass)[t];r.dataset.theme=t;r.dataset.motion=s.motion?'on':'off';r.dataset.fx=s.fx===false?'off':'on';r.dataset.layout=(window.HV_SL||window.HV_VL||s.layout)==='grid'?'grid':'list';
   r.style.setProperty('--ac',a[0]);r.style.setProperty('--acx',a[1]);lookApply(r,t,s.look);$('meta[name=theme-color]').content=getComputedStyle(r).getPropertyValue('--bg').trim();try{fitTitle()}catch(_){}};
  const calm=()=>matchMedia('(prefers-reduced-motion: reduce)').matches||document.documentElement.dataset.motion==='off';
   const fadeApply=()=>{if(calm()){apply();return}if(document.startViewTransition){try{document.startViewTransition(apply);return}catch(e){}}
@@ -1199,6 +1199,7 @@ function normVaultRec(v){v=v&&typeof v==='object'?v:{};const d=defaultVault();
    if(typeof raw.sort==='string')o.sort=raw.sort;
    if(typeof raw.flat==='boolean')o.flat=raw.flat;
    if(raw.layout==='list'||raw.layout==='grid')o.layout=raw.layout;
+   if(raw.rootView&&typeof raw.rootView==='object')o.rootView=cleanView(raw.rootView);
    if(typeof raw.look==='string'&&lookOK(raw.look))o.look=raw.look;
    if(raw.target&&typeof raw.target==='object'){const n=Math.round(+raw.target.n),k=String(raw.target.status||'');if(n>0&&n<=100000&&sts.some(x=>x.key===k))o.target={n,status:k}}
    if(Array.isArray(raw.pinFields))o.pinFields=[...new Set(raw.pinFields.filter(k=>typeof k==='string'&&k).map(String))].slice(0,2);
@@ -1588,11 +1589,15 @@ const skeleton=()=>`<div class="grid">${'<div class="card sk"><div class="ph"></
 /* collection theme override: the deepest collection on the current path with its own theme wins over the vault and app theme */
 function collLookOf(path){for(let i=path.length-1;i>=0;i--){const l=path[i]&&path[i].look;if(l&&lookOK(l))return l}return null}
 function syncCollLook(path){const n=collLookOf(path||[]);if((window.HV_CLOOK||null)===n)return;window.HV_CLOOK=n;try{SET.refresh()}catch(_){}}
-const go=guard(async(id,dir=0)=>{resetS();clearSel();const my=++nav,path=await pathOf(id);if(my!==nav)return;
+/* where each screen was scrolled to (this session), and the last screen open (kept for next launch) */
+const scrollAt=new Map(),LAST='hv-last-screen';
+const lastScreen=async()=>{try{const l=JSON.parse(localStorage.getItem(LAST)||'null');if(l&&VAULT&&l.v===VAULT.id&&l.c!==ROOT){const p=await pathOf(l.c);if(p.length&&p[0].parentId===ROOT)return l.c}}catch(_){}return ROOT};
+const go=guard(async(id,dir=0)=>{if($('.grid .card:not(.sk)',live()||stage))scrollAt.set(cur,window.scrollY);resetS();clearSel();const my=++nav,path=await pathOf(id);if(my!==nav)return;
  cur=path.length?path[path.length-1].id:ROOT;loadF(path[path.length-1]);syncCollLook(path);
  crumbs.innerHTML='';/* at the vault's top level the header title already names the vault, so no root crumb is drawn; inside a collection the root crumb is the way back up */
  (path.length?[{id:ROOT,name:vName()},...path]:[]).forEach((c,i,a)=>{if(i)crumbs.append(el('i','','\u203a'));
   const b=el('button','',esc(c.name));if(i===a.length-1)b.setAttribute('aria-current','page');else b.onclick=()=>go(c.id,-1);crumbs.append(b)});
+ try{if(VAULT)localStorage.setItem(LAST,JSON.stringify({v:VAULT.id,c:cur}))}catch(_){}
  crumbs.scrollLeft=1e5;
  const old=live(),v=el('div','view',skeleton());
  if(old){old.classList.add('leaving');
@@ -1600,7 +1605,7 @@ const go=guard(async(id,dir=0)=>{resetS();clearSel();const my=++nav,path=await p
    .then(()=>{(old._urls||[]).forEach(URL.revokeObjectURL);old.remove()})}
  stage.append(v);
  M.run(v,[{transform:`translateX(${dir*M.px(44)}px)`,opacity:0},{transform:'none',opacity:1}],'med',{duration:M.px(1)?300:80,delay:M.px(50),easing:'cubic-bezier(.22,.61,.36,1)'});
- await fill(v);setTimeout(()=>{if(typeof reconcileCollectionPoints==='function')reconcileCollectionPoints(cur,{directOnly:true}).catch(()=>{})},0)});
+ await fill(v);if(my===nav)scrollTo({top:dir>0?0:scrollAt.get(cur)||0,behavior:'instant'});setTimeout(()=>{if(typeof reconcileCollectionPoints==='function')reconcileCollectionPoints(cur,{directOnly:true}).catch(()=>{})},0)});
 
 let STATUS=[['unbuilt','Unbuilt'],['built','Built'],['primed','Primed'],['painted','Painted'],['complete','Complete']];
 const stOf=r=>{const k=r.status==='based'&&VAULT&&VAULT.id===V0?STATUS[STATUS.length-1][0]:r.status;return STATUS.some(x=>x[0]===k)?k:STATUS[0][0]},stLab=k=>STATUS.find(x=>x[0]===k)[1];
@@ -1638,7 +1643,7 @@ function applyVault(v){if(!v||!Array.isArray(v.statuses)||!v.statuses.length||DB
  STW=Object.fromEntries(v.statuses.map(s=>[s.key,Math.max(0,Math.min(100,+s.weight||0))/100]));
  pointsStatusRates=Object.fromEntries(v.statuses.map((s,i)=>[s.key,i?1:0]));rampCss(v.statuses.length);
  syncTerms();
- window.HV_VL=(v.settings&&v.settings.layout)||null;document.documentElement.dataset.layout=(window.HV_VL||SET.get().layout)==='grid'?'grid':'list';
+ window.HV_SL=null;window.HV_VL=(v.settings&&v.settings.layout)||null;document.documentElement.dataset.layout=(window.HV_VL||SET.get().layout)==='grid'?'grid':'list';
  /* the session field filter belongs to one vault's fields; it never leaks across a vault switch */
  if(typeof S!=='undefined'&&S&&S._fvid!==v.id){S._fvid=v.id;S.fld=null}
  try{localStorage.setItem('hv-active-vault',v.id)}catch(_){}return true}
@@ -1889,13 +1894,14 @@ async function xferBatch(kind,ids,tvId,copy){
 
 /* ---------- multi-select ---------- */
 const SEL=new Set();
-function syncSel(){const pb=$('#selbar [data-a=pt]');if(pb)pb.hidden=!hvPaintsOn(VAULT&&VAULT.id);document.body.classList.toggle('selmode',SEL.size>0);const n=$('#sn');if(n)n.textContent=SEL.size+' selected'}
+function syncSel(){const pb=$('#selbar [data-a=pt]');if(pb)pb.hidden=!hvPaintsOn(VAULT&&VAULT.id);document.body.classList.toggle('selmode',SEL.size>0);const ty=$('#selbar [data-a=pty]'),lv=live();if(ty)ty.hidden=!(lv&&lv._d&&(lv._pts||[]).length);const n=$('#sn');if(n)n.textContent=SEL.size+' selected'}
 function clearSel(){if(!SEL.size)return;SEL.clear();document.querySelectorAll('.card.sel').forEach(c=>c.classList.remove('sel'));syncSel()}
 function toggleSel(id,c){SEL.has(id)?SEL.delete(id):SEL.add(id);c.classList.toggle('sel',SEL.has(id));syncSel()}
 async function bulk(a){
  const v=live(),recs=(await DB.all('items')).filter(i=>SEL.has(i.id)),n=recs.length;
  if(!v||!n){clearSel();return}
  if(a==='pt')return hvBulkPaints(recs);
+ if(a==='pty'){const l=recs.filter(bcIsPaintItem);if(l.length&&await pickPtype(l)){clearSel();await fill(v,{quiet:1});toast('Paint type updated')}return}
  const word=W.item(n),cards=()=>[...v.querySelectorAll('.card.sel')],undo=()=>cards().forEach(c=>c.getAnimations().forEach(x=>x.cancel()));
  if(a==='st'){const k=await dlg({title:`Set status for ${word}`,choices:STATUS.map(([k,l])=>({label:l,value:k}))});if(!k)return;
   const old=recs.map(r=>({id:r.id,status:r.status,split:r.split?{...r.split}:undefined}));
@@ -2005,7 +2011,7 @@ const empty=()=>{const vi=VAULT&&VAULT.icon,n=vi?Array.from(vi).length:0,e=el('d
   t=setTimeout(sleep,20000);document.addEventListener('pointerdown',wake)}
  return e};
 
-let S,collapsed;const resetS=()=>{S={q:'',sort:vSet('sort'),flat:vSet('flat'),cats:new Set(),sts:new Set(),fld:null};collapsed=new Set()};resetS();
+let S,collapsed;const resetS=()=>{S={q:'',sort:vSet('sort'),flat:vSet('flat'),cats:new Set(),sts:new Set(),hues:new Set(),pts:new Set(),fld:null};collapsed=new Set()};resetS();
 const FK='hv-filters',readF=()=>{try{return JSON.parse(localStorage.getItem(FK)||'{}')}catch(e){return{}}};
 const SK='hv-sorts',readSorts=()=>{try{return JSON.parse(localStorage.getItem(SK)||'{}')}catch(e){return{}}};
 /* each collection keeps its sort on its own record, so it travels with backups and restores; the top level has no record and uses localStorage */
@@ -2017,9 +2023,51 @@ async function migrateSorts(){const a=readSorts();let ch=false;
   try{const r=await DB.get('collections',id);if(r&&!r.sort&&validSort(a[id])){r.sort=a[id];await DB.put('collections',r)}}catch(e){}
   delete a[id]}
  if(ch)try{localStorage.setItem(SK,JSON.stringify(a))}catch(e){}}
-const loadF=rec=>{const a=readF(),f=a[cur]||{};S.cats=new Set(f.c||[]);S.sts=new Set((a[gsK()]||[]).filter(k=>STATUS.some(x=>x[0]===k)));const so=(rec&&rec.sort)||readSorts()[cur];if(so&&validSort(so))S.sort=so};
-const saveF=()=>{const a=readF();if(S.cats.size)a[cur]={...(a[cur]||{}),c:[...S.cats]};else delete a[cur];
+const loadF=rec=>{const a=readF(),f=a[cur]||{};S.cats=new Set(f.c||[]);S.hues=new Set((f.h||[]).filter(x=>HUES.includes(x)));S.pts=new Set((f.t||[]).filter(x=>PTYPES.includes(x)));S.sts=new Set((a[gsK()]||[]).filter(k=>STATUS.some(x=>x[0]===k)));const so=(rec&&rec.sort)||readSorts()[cur];if(so&&validSort(so))S.sort=so;loadView(rec)};
+/* each screen remembers its own grouped/flat, list/grid and compact/large choice: collections on their record, a vault's top screen in its settings */
+const compactDefault=(()=>{try{return localStorage.getItem('hv-compact')==='1'}catch(_){return false}})();
+const showLayout=()=>{document.documentElement.dataset.layout=(window.HV_SL||window.HV_VL||SET.get().layout)==='grid'?'grid':'list'};
+function loadView(rec){const w=cleanView(rec?rec.view:VAULT&&VAULT.settings&&VAULT.settings.rootView);
+ if('flat' in w)S.flat=w.flat;hvCompact='compact' in w?w.compact:compactDefault;window.HV_SL=w.layout||null;collapsed=new Set(w.shut||[]);showLayout()}
+/* saves run one at a time, so quick successive changes cannot overwrite each other */
+let viewQueue=Promise.resolve();
+const saveView=patch=>{const id=cur;return viewQueue=viewQueue.then(()=>writeView(id,patch))};
+async function writeView(id,patch){
+ try{if(id===ROOT){if(!VAULT)return;VAULT.settings={...VAULT.settings,rootView:{...(VAULT.settings||{}).rootView,...patch}};await DB.put('vaults',VAULT)}
+  else{const r=await DB.get('collections',id);if(r){r.view={...r.view,...patch};await DB.put('collections',r)}}}catch(e){console.warn('View not saved',e)}}
+/* picking a new default in Settings replaces what individual screens had saved for that one option */
+async function clearViews(k,allVaults){const hit=v=>allVaults?!(v.settings&&v.settings[k]!=null):v===VAULT,ids=new Set();
+ try{for(const v of VAULTS.filter(hit)){ids.add(v.id);const w=v.settings&&v.settings.rootView;if(w&&k in w){delete w[k];await DB.put('vaults',v)}}
+  for(const r of await DB.all('collections'))if(ids.has(r.vaultId||V0)&&r.view&&k in r.view){delete r.view[k];await DB.put('collections',r)}}catch(e){console.warn('Saved views not cleared',e)}}
+const saveF=()=>{const a=readF();if(S.cats.size||S.hues.size||S.pts.size)a[cur]={c:[...S.cats],h:[...S.hues],t:[...S.pts]};else delete a[cur];
 a[gsK()]=[...S.sts];try{localStorage.setItem(FK,JSON.stringify(a))}catch(e){}};
+const cleanView=w=>{const o={};if(w&&typeof w==='object'){if(typeof w.flat==='boolean')o.flat=w.flat;if(typeof w.compact==='boolean')o.compact=w.compact;if(w.layout==='list'||w.layout==='grid')o.layout=w.layout;if(Array.isArray(w.shut))o.shut=w.shut.filter(k=>typeof k==='string').slice(0,500)}return o};
+/* paint colour families, worked out from each paint's swatch; the list order is also the colour sort order */
+const HUES=['Red','Orange','Yellow','Green','Blue','Purple','Pink','Brown & tan','White','Grey','Black'];
+function hueOf(r){const m=/^#?([0-9a-f]{6})$/i.exec(String(hvPaintHex(r)||''));if(!m)return null;
+ const n=parseInt(m[1],16),R=n>>16,G=n>>8&255,B=n&255,hi=Math.max(R,G,B),lo=Math.min(R,G,B),c=hi-lo,l=(hi+lo)/510;
+ let h=!c?0:hi===R?((G-B)/c+6)%6:hi===G?(B-R)/c+2:(R-G)/c+4;h*=60;
+ const warm=h>=345||h<68;let f;
+ if(l<.13)f='Black';else if(l>.88&&c<40)f='White';else if(c<14)f='Grey';
+ else if(warm&&c<22)f=l<.35?'Brown & tan':'Grey';
+ else if(h>=345||h<12)f=l>.7?'Pink':c<50&&l<.35?'Brown & tan':'Red';
+ else if(h<45)f=l<.42||c<110?'Brown & tan':'Orange';
+ else if(h<68)f=l<.35||(c<60&&l<.6)?'Brown & tan':'Yellow';
+ else f=h<170?'Green':h<255?'Blue':h<315?'Purple':'Pink';
+ return{f,i:HUES.indexOf(f),l}}
+/* by family, then light to dark; entries without a colour go last */
+const hueCmp=(a,b)=>{const x=hueOf(a.rec),y=hueOf(b.rec);return(x?x.i:99)-(y?y.i:99)||(x&&y?y.l-x.l:0)||byName(a.rec,b.rec)};
+/* paint types: a type picked by hand wins; otherwise it is guessed from the product's type and range, then the name */
+const PTYPES=['Standard','Metallic','Speed paint','Wash','Ink','Primer','Varnish','Technical'];
+const PT_RULES=[['Primer',/\b(primer|undercoat)\b/i],['Varnish',/\bvarnish\b/i],['Technical',/\b(technical|effects?)\b/i],
+ ['Metallic',/\b(metal|metallics?|silver|gold|bronze|brass|copper|steel|iron|gunmetal|leadbelcher|retributor)\b/i],
+ ['Speed paint',/\b(speed ?paints?|contrast|xpress)\b/i],['Wash',/\b(wash|washes|shade|shades|(strong|soft|dark|light) tone|nuln oil)\b|shade\b/i],['Ink',/\binks?\b/i]];
+const ptAuto=r=>{const p=(r&&r.product)||{};for(const t of[[p.ty,p.rg].join(' '),[r.name,r.category,p.n].join(' ')]){const m=PT_RULES.find(x=>x[1].test(t));if(m)return m[0]}return'Standard'};
+const ptOf=r=>bcIsPaintItem(r)?(PTYPES.includes(r.ptype)?r.ptype:ptAuto(r)):null;
+const ptCmp=(a,b)=>{const i=r=>{const t=ptOf(r);return t?PTYPES.indexOf(t):99};return i(a.rec)-i(b.rec)||byName(a.rec,b.rec)};
+async function pickPtype(recs){const one=recs.length===1?recs[0]:null,mark=(l,on)=>(on?'\u2713 ':'')+l;
+ const a=await dlg({title:one?'Paint type: '+one.name:`Paint type for ${recs.length} paints`,choices:[{label:mark(one?`Automatic (${ptAuto(one)})`:'Automatic',one&&!one.ptype),value:'auto'},...PTYPES.map(t=>({label:mark(t,one&&one.ptype===t),value:t}))]});
+ if(!a)return false;for(const r of recs){if(a==='auto')delete r.ptype;else r.ptype=a}await DB.putList('items',recs);return true}
 const ckr=r=>(r.category||'').trim().toLowerCase();
 const refill=v=>guard(fill)(v,{quiet:1,keep:1});
 /* ---------- Phase 4: points calculation and display helpers ---------- */
@@ -2066,8 +2114,10 @@ async function fill(v,o={}){
  sub.forEach(i=>{const c=(i.category||'').trim();if(!c)uncat=true;else if(!cats.has(c.toLowerCase()))cats.set(c.toLowerCase(),c)});
  const sts=STATUS.map(x=>x[0]).filter(k=>sub.some(i=>segs(i).some(s=>s.status===k)));
  [...S.cats].forEach(k=>{if(!(k===''?uncat:cats.has(k)))S.cats.delete(k)});[...S.sts].forEach(k=>{if(!sts.includes(k))S.sts.delete(k)});
- if(o.pop){collapsed.clear();S.q='';S.cats.clear();S.sts.clear();S.fld=null;saveF()}
- const filt=S.cats.size>0||S.sts.size>0||!!S.fld,hitF=i=>(!S.cats.size||S.cats.has(ckr(i)))&&(!S.sts.size||segs(i).some(s=>S.sts.has(s.status)))&&(!S.fld||fldHit(i));
+ if(o.pop){collapsed.clear();S.q='';S.cats.clear();S.sts.clear();S.hues.clear();S.pts.clear();S.fld=null;saveF()}
+ const hues=HUES.filter(h=>sub.some(i=>{const x=hueOf(i);return x&&x.f===h}));[...S.hues].forEach(h=>{if(!hues.includes(h))S.hues.delete(h)});
+ const pts=PTYPES.filter(t=>sub.some(i=>ptOf(i)===t));[...S.pts].forEach(t=>{if(!pts.includes(t))S.pts.delete(t)});
+ const filt=S.cats.size>0||S.sts.size>0||S.hues.size>0||S.pts.size>0||!!S.fld,hitF=i=>(!S.cats.size||S.cats.has(ckr(i)))&&(!S.sts.size||segs(i).some(s=>S.sts.has(s.status)))&&(!S.fld||fldHit(i))&&(!S.hues.size||S.hues.has((hueOf(i)||{}).f))&&(!S.pts.size||S.pts.has(ptOf(i)));
  const matched=filt?sub.filter(hitF):sub,items=filt?matched:allI.filter(i=>i.parentId===cur),cols=filt?[]:allC.filter(c=>c.parentId===cur);
  const P_ON=pointsOn(),pointScopeItems=allI.filter(i=>ids.has(i.parentId)),pointData=P_ON?await buildPointsDisplayData(pointScopeItems,allC):{data:new Map()},itemPointData=pointData.data;
  const tm=await DB.thumbs(items.map(i=>i.id));
@@ -2088,7 +2138,7 @@ async function fill(v,o={}){
    return{rec:c,el:ce}}),
   items:items.map(it=>{const th=tm.get(it.id),c=(it.category||'').trim(),loc=it.parentId!==cur?'<br>'+esc(rel(it.parentId)):'',pd=P_ON?itemPointData.get(it.id):null,pointtxt=pd?pointsCardText(pd):'';
    return{rec:it,el:card('i',it,esc(stText(it))+(c?', '+esc(c):'')+loc+pinChips(it),th,v,th,pointtxt)}})};
- v._d=D;v._cats=cats;v._uncat=uncat;v._sts=sts;
+ v._d=D;v._cats=cats;v._uncat=uncat;v._sts=sts;v._hues=hues;v._pts=pts;
  if(!filt&&!D.cols.length&&!D.items.length){v.replaceChildren(empty());return}
  const prevR=o.quiet?new Map([...v.querySelectorAll('.card[data-id]')].map(c=>[c.dataset.id,c.getBoundingClientRect()])):null,sl=[...v.querySelectorAll('.chips')].map(c=>c.scrollLeft),pr=progress(restrictS(barList(matched)));v._m=matched;if(!pr)progMemo=null;
  v.replaceChildren(...(pr?[progEl(pr)]:[]),...tools(v),el('div','content'));paint(v);
@@ -2405,7 +2455,7 @@ async function buildGlobalStats(){
  $('.back',sh).onclick=()=>close();sh.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();close()}};
  document.body.append(sh);bg.forEach(e=>{e.inert=true});$('.back',sh).focus()}
 
-const SORTS=[['manual','Manual order','Manual'],['az','A to Z','A\u2013Z'],['za','Z to A','Z\u2013A'],['qty','Highest quantity first','Quantity']];
+const SORTS=[['manual','Manual order','Manual'],['az','A to Z','A\u2013Z'],['za','Z to A','Z\u2013A'],['qty','Highest quantity first','Quantity'],['col','By paint colour','Colour'],['pt','By paint type','Type']];
 function dropdown(anchor,opts,cur,pick){
  const bg=el('div','ddbg'),m=el('div','dd');m.setAttribute('role','listbox');const close=()=>bg.remove();
  opts.forEach(([k,l])=>{const b=el('button','ddi'+(k===cur?' on':''),`<span>${esc(l)}</span>${k===cur?ICON.check:''}`);b.setAttribute('role','option');b.setAttribute('aria-selected',k===cur);b.onclick=()=>{close();pick(k)};m.append(b)});
@@ -2417,17 +2467,19 @@ function sortDD(box,cur,fn,opts){box.replaceChildren();const o=SORTS.find(x=>x[0
  b.setAttribute('aria-haspopup','listbox');b.setAttribute('aria-label','Sort: '+(o[1]||o[2]));b.onclick=()=>dropdown(b,(opts||SORTS).map(x=>[x[0],x[1]]),cur,fn);box.append(b)}
 function tools(v){const t=el('div','tools'),bar=el('div','srow2'),hasItems=v._d.subN;
  bar.innerHTML=`<input type="search" class="q" placeholder="Search" aria-label="Search name, notes, status"><div class="tb"><span class="sortbox"></span>${hasItems?'<button class="btn ghost sm vtog"></button>':''}</div>`;t.innerHTML='<div class="chips"></div>';
- const q=$('.q',bar),vb=$('.vtog',bar),ch=$('.chips',t);q.value=S.q;const drawSort=()=>sortDD($('.sortbox',bar),S.sort,k=>{S.sort=k;saveSort();drawSort();paint(v,1)},[...SORTS.filter(x=>x[0]!=='manual'||v._d.cols.length>1||S.sort==='manual'),...fieldSorts()]);drawSort();
+ const q=$('.q',bar),vb=$('.vtog',bar),ch=$('.chips',t);q.value=S.q;const drawSort=()=>sortDD($('.sortbox',bar),S.sort,k=>{S.sort=k;saveSort();drawSort();paint(v,1)},[...SORTS.filter(x=>x[0]==='col'?v._hues.length||S.sort==='col':x[0]==='pt'?v._pts.length||S.sort==='pt':x[0]!=='manual'||v._d.cols.length>1||S.sort==='manual'),...fieldSorts()]);drawSort();
  const lab=()=>{if(vb){vb.textContent=S.flat?'Flat':'Grouped';vb.setAttribute('aria-label','View: '+vb.textContent)}};lab();
  q.oninput=()=>{S.q=q.value;paint(v,1);barSync(v)};
- if(vb)vb.onclick=()=>{S.flat=!S.flat;lab();paint(v,1)};
+ if(vb)vb.onclick=()=>{S.flat=!S.flat;lab();saveView({flat:S.flat});paint(v,1)};
  const cb=el('button','btn ghost sm');cb.type='button';const cl=()=>{cb.textContent=hvCompact?'Large':'Compact';cb.setAttribute('aria-label','Switch to '+cb.textContent.toLowerCase()+' view')};cl();
- cb.onclick=()=>{hvCompact=!hvCompact;try{localStorage.setItem('hv-compact',hvCompact?'1':'0')}catch(_){}cl();paint(v,1)};$('.tb',bar).append(cb);
+ cb.onclick=()=>{hvCompact=!hvCompact;saveView({compact:hvCompact});cl();paint(v,1)};$('.tb',bar).append(cb);
  const mkRow=(box,allLabel,opts,set)=>{const add=(l,k)=>{const on=k===null?!set.size:set.has(k),b=el('button','chip'+(on?' on':''),esc(l));b.setAttribute('aria-pressed',on);
    b.onclick=()=>{if(k===null){set.clear();}else{set.delete(null);if(set.has(k))set.delete(k);else set.add(k);}saveF();refill(v)};box.append(b)};
   add(allLabel,null);opts.forEach(([k,l])=>add(l,k))};
  if(!v._cats.size)ch.remove();else mkRow(ch,'All',[...[...v._cats].sort((a,b)=>a[1].localeCompare(b[1])),...(v._uncat?[['','Uncategorised']]:[])],S.cats);
  if(v._sts.length>1||S.sts.size){const cs=el('div','chips');t.append(cs);mkRow(cs,'Any status',v._sts.map(k=>[k,stLab(k)]),S.sts)}
+ if(v._hues.length>1||S.hues.size){const hc=el('div','chips');t.append(hc);mkRow(hc,'Any colour',v._hues.map(h=>[h,h]),S.hues)}
+ if(v._pts.length>1||S.pts.size){const pc=el('div','chips');t.append(pc);mkRow(pc,'Any type',v._pts.map(x=>[x,x]),S.pts)}
  /* field filters: one chip per vault custom field; picking a value filters the list like a category */
  {const fs=(VAULT.fields||[]);
   if(fs.length){const fc=el('div','chips');t.append(fc);
@@ -2439,7 +2491,7 @@ function tools(v){const t=el('div','tools'),bar=el('div','srow2'),hasItems=v._d.
      const opts=[[null,'All'],...[...vals.entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1]))).slice(0,50).map(([k,w])=>[k,fldLab(f,w)])];
      dropdown(b,opts,act?S.fld.val:null,k=>{S.fld=k==null?null:{key:f.key,val:k};refill(v)})};
     fc.append(b)})}}
- if(t.querySelector('.chips')){const act=[...(S.cats||[])].filter(x=>x!==null).length+[...(S.sts||[])].filter(x=>x!==null).length+(S.fld?1:0);
+ if(t.querySelector('.chips')){const act=[...(S.cats||[])].filter(x=>x!==null).length+[...(S.sts||[])].filter(x=>x!==null).length+S.hues.size+S.pts.size+(S.fld?1:0);
   const fb=el('button','btn ghost sm hv-ftog');fb.type='button';if(!act&&!window.HV_FOPEN)t.classList.add('hv-shut');
   const lab=()=>{fb.innerHTML=`${HV_FICON}<span>Filter</span>${act?`<i class="hv-badge">${act}</i>`:''}`;fb.setAttribute('aria-expanded',String(!t.classList.contains('hv-shut')))};lab();
   fb.onclick=()=>{const shut=t.classList.toggle('hv-shut');window.HV_FOPEN=!shut;lab()};$('.tb',bar).prepend(fb)}
@@ -2451,7 +2503,7 @@ function paint(v,anim){const D=v._d,q=S.q.trim().toLowerCase(),dir=S.sort==='za'
  if(fsm){const fk=fsm[2],ff=(VAULT.fields||[]).find(x=>x.key===fk),ft=ff?ff.type:'text',fd=fsm[1]?-1:1;
   const fv=r=>{const x=(r.fields||{})[fk];if(ft==='number')return Number.isFinite(+x)?+x:0;if(ft==='bool')return x===true?1:0;if(ft==='date')return typeof x==='string'?x:'';return x==null?'':String(x)};
   fCmp=(a,b)=>{const A=fv(a.rec),B=fv(b.rec);return(A<B?-1:A>B?1:0)*fd||byName(a.rec,b.rec)}}
- const num=S.sort==='qty'?x=>-qtyOf(x.rec):null,icmp=num?(a,b)=>num(a)-num(b)||byName(a.rec,b.rec):(fCmp||cmp);
+ const num=S.sort==='qty'?x=>-qtyOf(x.rec):null,icmp=S.sort==='col'?hueCmp:S.sort==='pt'?ptCmp:num?(a,b)=>num(a)-num(b)||byName(a.rec,b.rec):(fCmp||cmp);
  const hit=x=>matchQ(x.rec,q)&&(!S.fld||fldHit(x.rec)),ck=x=>(x.rec.category||'').trim().toLowerCase();
  const mcmp=(a,b)=>(a.rec.order??1e9)-(b.rec.order??1e9)||byName(a.rec,b.rec),cols=D.cols.filter(hit).sort(S.sort==='manual'?mcmp:cmp);
  const its=D.items.filter(hit).sort(icmp);
@@ -2467,18 +2519,19 @@ function paint(v,anim){const D=v._d,q=S.q.trim().toLowerCase(),dir=S.sort==='za'
     const shut=collapsed.has(k)&&!q;gh.setAttribute('aria-expanded',!shut);
     if(shut){sec.classList.add('shut');gh.classList.add('shut')}
     gh.onclick=async()=>{const close=!sec.classList.contains('shut');gh.setAttribute('aria-expanded',!close);gh.classList.toggle('shut',close);
-     if(close){collapsed.add(k);await M.run(g,[{opacity:1,transform:'none'},{opacity:0,transform:`translateY(${M.px(-8)}px)`}],'fast',{fill:'forwards'});sec.classList.add('shut');g.getAnimations().forEach(a=>a.cancel())}
-     else{collapsed.delete(k);sec.classList.remove('shut');M.enter(g)}};
+     if(close){collapsed.add(k);saveView({shut:[...collapsed]});await M.run(g,[{opacity:1,transform:'none'},{opacity:0,transform:`translateY(${M.px(-8)}px)`}],'fast',{fill:'forwards'});sec.classList.add('shut');g.getAnimations().forEach(a=>a.cancel())}
+     else{collapsed.delete(k);saveView({shut:[...collapsed]});sec.classList.remove('shut');M.enter(g)}};
     sec.append(gh,g);box.append(sec)})}}
  if(!cols.length&&!its.length)box.append(el('p','muted','No matches.'));
  if(anim)M.fade(box,0,1,'fast')}
 
 async function menu(kind,rec,cardEl,v){const store=kind==='c'?'collections':'items';
- const a=await dlg({title:rec.name,choices:[{label:'Rename',value:'r'},...(kind==='i'?[{label:'Select',value:'sel'}]:[]),...(kind==='c'?[{label:rec.icon?'Change photo':'Set photo',pick:1},...(rec.icon?[{label:'Remove photo',value:'ri'}]:[]),{label:'Set colour',value:'col'},...(hvPaintsOn(rec.vaultId)?[{label:'Standard paints',value:'sp'}]:[]),{label:rec.look&&lookOK(rec.look)?'Theme: '+lookName(rec.look):'Set theme',value:'th'},...(S.sort==='manual'?[{label:'Move up',value:'mu'},{label:'Move down',value:'md'}]:[])]:[]),{label:'Move',value:'m'},...(kind==='i'?[{label:'Duplicate',value:'p'}]:[]),{label:'Send to another vault\u2026',value:'sv'},{label:'Delete',value:'d',danger:1}]});
+ const a=await dlg({title:rec.name,choices:[{label:'Rename',value:'r'},...(kind==='i'?[{label:'Select',value:'sel'}]:[]),...(kind==='c'?[{label:rec.icon?'Change photo':'Set photo',pick:1},...(rec.icon?[{label:'Remove photo',value:'ri'}]:[]),{label:'Set colour',value:'col'},...(hvPaintsOn(rec.vaultId)?[{label:'Standard paints',value:'sp'}]:[]),{label:rec.look&&lookOK(rec.look)?'Theme: '+lookName(rec.look):'Set theme',value:'th'},...(S.sort==='manual'?[{label:'Move up',value:'mu'},{label:'Move down',value:'md'}]:[])]:[]),{label:'Move',value:'m'},...(kind==='i'&&bcIsPaintItem(rec)?[{label:'Paint type: '+ptOf(rec),value:'pty'}]:[]),...(kind==='i'?[{label:'Duplicate',value:'p'}]:[]),{label:'Send to another vault\u2026',value:'sv'},{label:'Delete',value:'d',danger:1}]});
  if(a&&a.file){const b=await cropPhoto(a.file,{square:true});if(b){rec.icon=b;await DB.put(store,rec);await fill(v,{quiet:1});toast('Photo updated')}}
  if(a==='col'){const k=await pickColour(rec.color);if(k!==undefined){if(k)rec.color=k;else delete rec.color;await DB.put(store,rec);await fill(v,{quiet:1});toast(k?'Colour set':'Colour removed')}}
  if(a==='th'){const r=await pickLook(rec.look&&lookOK(rec.look)?rec.look:null,true,'Inherit (parent, vault or app theme)');if(r!==undefined){if(r)rec.look=r;else delete rec.look;await DB.put(store,rec);syncCollLook(await pathOf(cur));toast(r?'Theme set':'Theme cleared')}}
  if(a==='sp')await hvStdDlg(rec);
+ if(a==='pty'){if(await pickPtype([rec])){await fill(v,{quiet:1});toast('Paint type updated')}return}
  if(a==='sel'){toggleSel(rec.id,cardEl);return}
  if(a==='ri'){delete rec.icon;await DB.put(store,rec);await fill(v,{quiet:1});toast('Photo removed')}
  if(a==='r'){const n=await dlg({title:`Rename ${kind==='c'?W.c1:W.s1}`,input:rec.name,ok:'Save'});
@@ -6685,7 +6738,7 @@ function openSettings(){if($('.sheet.set'))return;const sh=el('div','sheet set')
    b.onclick=()=>{SET.set('accent',k);sync()};sws.append(b)});
   /* effective values (vSet): the chips show and change the active vault's override when it has one,
      and the app default otherwise \u2014 one precedence rule for reads and writes, shared with setLayout */
-  sortDD($('.sortc',sh),vSet('sort'),k=>{setVaultAware('sort',k);sync()},SORTS.filter(x=>x[0]!=='manual'));
+  sortDD($('.sortc',sh),vSet('sort'),k=>{setVaultAware('sort',k);sync()},SORTS.filter(x=>x[0]!=='manual'&&x[0]!=='col'&&x[0]!=='pt'));
   seg($('.viewc',sh),[[false,'Grouped'],[true,'Flat list']],vSet('flat'),k=>setVaultAware('flat',k),sync);
   seg($('.layc',sh),[['list','List'],['grid','Grid']],vSet('layout'),k=>setVaultAware('layout',k),sync);
   seg($('.qc',sh),[['saver','Data saver'],['standard','Standard'],['high','High detail']],s.quality,k=>SET.set('quality',k),sync)};
@@ -6821,11 +6874,14 @@ function openSettings(){if($('.sheet.set'))return;const sh=el('div','sheet set')
    it), the vault's own setting is changed \u2014 so the Settings chips and the pinch gesture can never
    disagree; otherwise the app-wide default is changed. Reads always come through vSet(), which
    applies the same precedence, so the chips display the effective value */
-function setVaultAware(k,v){if(VAULT&&VAULT.settings&&VAULT.settings[k]!==undefined&&VAULT.settings[k]!==null){
-  VAULT.settings[k]=v;if(k==='layout'){window.HV_VL=v;document.documentElement.dataset.layout=v==='grid'?'grid':'list'}
-  DB.put('vaults',VAULT).catch(()=>{})}else SET.set(k,v)}
-function setLayout(l){if((window.HV_VL||SET.get().layout)===l)return;
- if(VAULT&&VAULT.settings&&VAULT.settings.layout){VAULT.settings.layout=l;window.HV_VL=l;document.documentElement.dataset.layout=l==='grid'?'grid':'list';DB.put('vaults',VAULT).catch(()=>{})}else SET.set('layout',l);try{navigator.vibrate&&navigator.vibrate(8)}catch(_){}
+function setVaultAware(k,v){const own=!!(VAULT&&VAULT.settings&&VAULT.settings[k]!==undefined&&VAULT.settings[k]!==null);
+ if(own){VAULT.settings[k]=v;if(k==='layout')window.HV_VL=v;DB.put('vaults',VAULT).catch(()=>{})}else SET.set(k,v);
+ if(k!=='flat'&&k!=='layout')return;
+ if(k==='flat')S.flat=v;else{window.HV_SL=null;showLayout()}
+ clearViews(k,!own).then(()=>{const l=live();if(l&&l._d)refill(l)})}
+/* pinching changes only the screen you are on */
+function setLayout(l){if((window.HV_SL||window.HV_VL||SET.get().layout)===l)return;
+ window.HV_SL=l;showLayout();saveView({layout:l});try{navigator.vibrate&&navigator.vibrate(8)}catch(_){}
  const v=live(),b=v&&$('.content',v);b&&M.run(b,[{opacity:.2,transform:'scale(.97)'},{opacity:1,transform:'none'}],'med')}
 (()=>{const dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);let d0=0,fired=false,wAt=0;
  stage.addEventListener('touchstart',e=>{if(e.touches.length===2){d0=dist(e.touches);fired=false}else d0=0},{passive:true});
@@ -7140,8 +7196,8 @@ async function openVaultSettings(tv,onClose){if($('.sheet.vsm'))return;
    const mv=guard(async d=>{[sts[i],sts[i+d]]=[sts[i+d],sts[i]];await vCommit();draw()});
    $('.su',r).onclick=()=>mv(-1);$('.sd',r).onclick=()=>mv(1);$('.sx',r).onclick=()=>delStatus(i);box.append(r)});
   VAULT.settings=VAULT.settings||{};
-  const dv=(b,k,opts)=>seg($(b,sh),[[null,'App default'],...opts],VAULT.settings[k]===undefined?null:VAULT.settings[k],async x=>{if(x===null)delete VAULT.settings[k];else VAULT.settings[k]=x;await DB.put('vaults',VAULT);applyVault(VAULT);go(cur,0)},draw);
-  dv('.dsort','sort',SORTS.filter(x=>x[0]!=='manual').map(x=>[x[0],x[1]]));dv('.dview','flat',[[false,'Grouped'],[true,'Flat list']]);dv('.dlay','layout',[['list','List'],['grid','Grid']]);
+  const dv=(b,k,opts)=>seg($(b,sh),[[null,'App default'],...opts],VAULT.settings[k]===undefined?null:VAULT.settings[k],async x=>{if(x===null)delete VAULT.settings[k];else VAULT.settings[k]=x;await DB.put('vaults',VAULT);if(k==='flat'||k==='layout')await clearViews(k);applyVault(VAULT);go(cur,0)},draw);
+  dv('.dsort','sort',SORTS.filter(x=>x[0]!=='manual'&&x[0]!=='col'&&x[0]!=='pt').map(x=>[x[0],x[1]]));dv('.dview','flat',[[false,'Grouped'],[true,'Flat list']]);dv('.dlay','layout',[['list','List'],['grid','Grid']]);
   const sec=$('.brs',sh);sec.hidden=!pointsOn();const bc=$('.brc',sh);bc.replaceChildren();
   [...sts.slice(1).map(x=>[x.key,x.label]),[null,'None']].forEach(([k,l])=>{const b=el('button','chip'+((VAULT.battleReadyKey||null)===k?' on':''),esc(l));b.setAttribute('aria-pressed',(VAULT.battleReadyKey||null)===k);
    b.onclick=guard(async()=>{VAULT.battleReadyKey=k;await vCommit();draw()});bc.append(b)})};
@@ -7314,7 +7370,7 @@ async function openVaultSettings(tv,onClose){if($('.sheet.vsm'))return;
   else if(pending){throw new Error('An earlier restore was interrupted without a recovery snapshot. Keep your original backup and repair or restore manually.')}
  }catch(e){stage.innerHTML='<div class="empty"><h2>Restore recovery required</h2><p>Recovery could not finish. Do not uninstall or clear app data. Restart the app or restore your external backup.</p></div>';toast(e.message,true);return}
  try{applyVault(await loadVaults());renderTitle()}catch(e){console.warn('vaults',e)}
- await migrateSorts().catch(()=>{});go(ROOT,0);if(!localStorage.getItem('hv-restore')){if(clockSane())binPurge().catch(()=>{});else toast('The device clock looks wrong, so old recycling-bin items were not cleared.',true)}setTimeout(abCheck,4000);setTimeout(()=>backupNag().catch(()=>{}),6000);setTimeout(()=>{let d='';try{d=localStorage.getItem('hv-th')}catch(_){}if(d!=='2')rebuildThumbs(false).catch(()=>{})},2500)})();
+ await migrateSorts().catch(()=>{});go(await lastScreen(),0);if(!localStorage.getItem('hv-restore')){if(clockSane())binPurge().catch(()=>{});else toast('The device clock looks wrong, so old recycling-bin items were not cleared.',true)}setTimeout(abCheck,4000);setTimeout(()=>backupNag().catch(()=>{}),6000);setTimeout(()=>{let d='';try{d=localStorage.getItem('hv-th')}catch(_){}if(d!=='2')rebuildThumbs(false).catch(()=>{})},2500)})();
 /* soft edge fade on the filter chip rows when more chips are scrolled out of view */
 (()=>{const st=document.getElementById('stage');if(!st)return;let t=0;
  const run=()=>document.querySelectorAll('.tools>.chips').forEach(c=>{const m=c.scrollWidth-c.clientWidth;c.classList.toggle('fr',m>2&&c.scrollLeft<m-2);c.classList.toggle('fl',c.scrollLeft>2)});
