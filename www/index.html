@@ -6894,13 +6894,16 @@ function setLayout(l){if((window.HV_SL||window.HV_VL||SET.get().layout)===l)retu
 
 /* ---------- back button (Android hardware/gesture back in Capacitor) ---------- */
 function handleBack(){
+ /* newest pop-up first; some ignore taps outside them, so press their own close button */
+ const last=q=>[...document.querySelectorAll(q)].pop(),shut=x=>(x.querySelector('.hvs-x,.dismiss,.il-x,.mf-cancel,.mm-cancel')||x).click();
+ const over=last('.backdrop.top');if(over){shut(over);return true}
  const lb=$('.lb');if(lb){lb.click();return true}
  const dd=$('.ddbg');if(dd){dd.click();return true}
- const bd=$('.backdrop');if(bd){bd.click();return true}
+ const bd=last('.backdrop');if(bd){shut(bd);return true}
  const sheets=[...document.querySelectorAll('.sheet')];
- if(sheets.length){const open=sheets.filter(x=>!x.dataset.closing);if(!open.length)return true;
+ if(sheets.length){const open=sheets.filter(x=>!x.dataset.closing&&!x.dataset.backing);if(!open.length)return true;
   const z=x=>+getComputedStyle(x).zIndex||0,top=open.reduce((a,x)=>z(x)>=z(a)?x:a),b=$('.back',top);
-  if(b){top.dataset.closing='1';b.click();return true}}
+  if(b){top.dataset.backing='1';setTimeout(()=>{delete top.dataset.backing},900);b.click();return true}}
  if(SEL.size){clearSel();return true}
  if(cur!==ROOT){const b=[...crumbs.querySelectorAll('button')];if(b.length>1){b[b.length-2].click();return true}}
  return false}
